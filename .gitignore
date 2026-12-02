@@ -13,6 +13,7 @@ firebase-debug.log
 .env
 .env.local
 .env.*.local
+firebase-service-account.json
 
 # Node
 node_modules/
