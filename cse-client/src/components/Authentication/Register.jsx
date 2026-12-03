@@ -26,6 +26,7 @@ import LoginButton from "../shared/LoginButton/LoginButton";
 import useAuth from "@/hooks/useAuth";
 import { auth } from "@/firebase/firebase.init";
 import apiClient from "@/lib/apiClient";
+import { uploadRegistrationProfileImage } from "@/lib/profileApi";
 import LogoImg from "@/assets/images/logo.png";
 import { LoadingSpinner, ButtonSpinner } from "@/components/shared/loading/LoadingSpinner";
 
@@ -164,57 +165,6 @@ const mergeAiSkills = (_type, currentSelected, currentCustom, aiSkills) => {
   return { newSelected, newCustom };
 };
 
-const CLOUDINARY_UPLOAD_PRESET = import.meta.env.VITE_CLOUDINARY_UPLOAD_PRESET;
-const CLOUDINARY_CLOUD_NAME = import.meta.env.VITE_CLOUDINARY_CLOUD_NAME;
-const TARGET_IMAGE_MAX_DIMENSION = 1280;
-const TARGET_IMAGE_QUALITY = 0.8;
-
-const compressImageFile = (file) =>
-  new Promise((resolve, reject) => {
-    const objectUrl = URL.createObjectURL(file);
-    const image = new Image();
-    image.onload = () => {
-      const { width, height } = image;
-      const scale = Math.min(
-        1,
-        TARGET_IMAGE_MAX_DIMENSION / Math.max(width, height)
-      );
-      const canvas = document.createElement("canvas");
-      canvas.width = Math.max(1, Math.round(width * scale));
-      canvas.height = Math.max(1, Math.round(height * scale));
-      const ctx = canvas.getContext("2d");
-      if (!ctx) {
-        URL.revokeObjectURL(objectUrl);
-        reject(new Error("Image processing failed"));
-        return;
-      }
-      ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
-      canvas.toBlob(
-        (blob) => {
-          URL.revokeObjectURL(objectUrl);
-          if (!blob) {
-            reject(new Error("Image compression failed"));
-            return;
-          }
-          const fileName = file.name.replace(/\.[^/.]+$/, "") + ".jpg";
-          resolve(
-            new File([blob], fileName, {
-              type: "image/jpeg",
-              lastModified: Date.now(),
-            })
-          );
-        },
-        "image/jpeg",
-        TARGET_IMAGE_QUALITY
-      );
-    };
-    image.onerror = () => {
-      URL.revokeObjectURL(objectUrl);
-      reject(new Error("Could not read image"));
-    };
-    image.src = objectUrl;
-  });
-
 const getFirebaseAuthMessage = (error) => {
   const code = error?.code || "";
   if (code === "auth/email-already-in-use")
@@ -273,6 +223,7 @@ const Register = () => {
     learnLevel: "Beginner",
     education: "",
     profileImage: "",
+    profileImagePublicId: "",
     termsAccepted: false,
   });
 
@@ -318,22 +269,24 @@ const Register = () => {
 
   const handleImageUpload = async (e) => {
     const file = e.target.files[0];
-    if (!file || !file.type.startsWith("image/")) return;
+    if (!file) return;
     setIsUploading(true);
     try {
-      const compressedFile = await compressImageFile(file);
-      const data = new FormData();
-      data.append("file", compressedFile);
-      data.append("upload_preset", CLOUDINARY_UPLOAD_PRESET);
-      const res = await axios.post(
-        `https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}/image/upload`,
-        data
-      );
-      setFormData((prev) => ({ ...prev, profileImage: res.data.secure_url }));
+      const { secure_url, public_id } = await uploadRegistrationProfileImage(file);
+      setFormData((prev) => ({
+        ...prev,
+        profileImage: secure_url,
+        profileImagePublicId: public_id,
+      }));
     } catch (err) {
       console.error(err);
-      toast.error("Could not upload profile picture. Please try again.");
+      toast.error(
+        err?.response?.data?.message ||
+          err?.message ||
+          "Could not upload profile picture. Please try again."
+      );
     } finally {
+      e.target.value = "";
       setIsUploading(false);
     }
   };
@@ -527,6 +480,7 @@ const Register = () => {
         learnLevel: formData.learnLevel,
         education: formData.education,
         profileImage: formData.profileImage,
+        ...(formData.profileImagePublicId ? { profileImagePublicId: formData.profileImagePublicId } : {}),
         uid: uid,
         role: "user",
         createdAt: new Date(),

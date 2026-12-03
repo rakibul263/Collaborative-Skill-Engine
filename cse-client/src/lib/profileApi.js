@@ -15,9 +15,9 @@
 
 import apiClient from "./apiClient";
 import axios from "axios";
+import { auth } from "@/firebase/firebase.init";
 
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:3000";
-const CLOUDINARY_CLOUD_NAME = import.meta.env.VITE_CLOUDINARY_CLOUD_NAME;
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 const MAX_IMAGE_DIMENSION = 800;   // px — longest side
@@ -146,37 +146,35 @@ export const compressImage = (file) =>
 // ─── Cloudinary Upload ────────────────────────────────────────────────────────
 
 /**
- * Compresses and uploads a profile image to Cloudinary using server-side signing.
+ * Shared helper that compresses an image file and uploads it to Cloudinary using
+ * a server-generated signature.
  *
- * Flow:
- *  1. Compress file client-side (Canvas → JPEG ≤800px)
- *  2. POST /cloudinary/sign  — server returns { signature, apiKey, timestamp, cloudName, folder }
- *  3. Upload FormData to Cloudinary using the signed params (no upload preset needed)
- *
- * @param {File} file - Raw image file from <input type="file">
+ * @param {File} file
+ * @param {{ signEndpoint?: string, useAuthClient?: boolean }} [options]
  * @returns {Promise<{ secure_url: string, public_id: string }>}
- * @throws {Error} if signing or upload fails
  */
-export const uploadProfileImageToCloudinary = async (file) => {
-  // Step 1: Compress the image to a File object
+const signAndUploadProfileImage = async (
+  file,
+  { signEndpoint = "/cloudinary/sign", useAuthClient = true } = {}
+) => {
   const compressed = await compressImageToFile(file);
 
-  // Step 2: Get a server-side signature (JWT-protected endpoint)
-  const signRes = await apiClient.post(`/cloudinary/sign`);
+  const signRes = useAuthClient
+    ? await apiClient.post(signEndpoint)
+    : await axios.post(`${API_URL}${signEndpoint}`);
+
   if (!signRes.data?.success) {
     throw new Error(signRes.data?.message || "Could not obtain upload signature from server.");
   }
   const { signature, apiKey, timestamp, cloudName, folder } = signRes.data;
 
-  // Step 3: Build signed FormData
   const formData = new FormData();
-  formData.append("file",      compressed);
-  formData.append("api_key",   apiKey);
+  formData.append("file", compressed);
+  formData.append("api_key", apiKey);
   formData.append("timestamp", timestamp);
   formData.append("signature", signature);
-  formData.append("folder",    folder);
+  formData.append("folder", folder);
 
-  // Step 4: Upload directly to Cloudinary CDN
   const res = await axios.post(
     `https://api.cloudinary.com/v1_1/${cloudName}/image/upload`,
     formData
@@ -188,6 +186,45 @@ export const uploadProfileImageToCloudinary = async (file) => {
   }
 
   return { secure_url, public_id };
+};
+
+/**
+ * Compresses and uploads a profile image to Cloudinary using server-side signing.
+ *
+ * @param {File} file - Raw image file from <input type="file">
+ * @returns {Promise<{ secure_url: string, public_id: string }>}
+ * @throws {Error} if signing or upload fails
+ */
+export const uploadProfileImageToCloudinary = (file) =>
+  signAndUploadProfileImage(file, { signEndpoint: "/cloudinary/sign", useAuthClient: true });
+
+/**
+ * Compresses and uploads a profile image during registration Step 3.
+ * Uses `/cloudinary/sign` if a Firebase session already exists (Google OAuth),
+ * or `/cloudinary/register-sign` for pre-account email/password signups.
+ *
+ * @param {File} file
+ * @returns {Promise<{ secure_url: string, public_id: string }>}
+ */
+export const uploadRegistrationProfileImage = (file) => {
+  const MAX_RAW_SIZE_MB = 10;
+  if (!file) {
+    throw new Error("No image file selected.");
+  }
+  const hasImageMime = file.type?.startsWith("image/");
+  const hasImageExt = /\.(jpe?g|png|webp|gif|bmp|avif)$/i.test(file.name || "");
+  if (!hasImageMime && !hasImageExt) {
+    throw new Error("Unsupported image format. Please choose a JPG, PNG, or WEBP file.");
+  }
+  if (file.size > MAX_RAW_SIZE_MB * 1024 * 1024) {
+    throw new Error(`Image exceeds ${MAX_RAW_SIZE_MB} MB. Please choose a smaller file.`);
+  }
+
+  const hasSignedInSession = Boolean(auth?.currentUser);
+  return signAndUploadProfileImage(file, {
+    signEndpoint: hasSignedInSession ? "/cloudinary/sign" : "/cloudinary/register-sign",
+    useAuthClient: hasSignedInSession,
+  });
 };
 
 /**
