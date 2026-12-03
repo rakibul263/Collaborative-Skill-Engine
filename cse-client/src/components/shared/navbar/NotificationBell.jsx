@@ -12,6 +12,8 @@ import {
   Award,
   Video,
   Users,
+  UserPlus,
+  UserCheck,
 } from "lucide-react";
 import apiClient from "@/lib/apiClient";
 import useAuth from "@/hooks/useAuth";
@@ -150,12 +152,55 @@ const userNotifConfig = {
     text: "text-rose-600 dark:text-rose-400",
     dot: "bg-rose-500",
   },
+  connection_request: {
+    icon: <UserPlus size={14} />,
+    bg: "bg-indigo-500/10 dark:bg-indigo-500/20",
+    border: "border-indigo-200 dark:border-indigo-800/40",
+    text: "text-indigo-600 dark:text-indigo-400",
+    dot: "bg-indigo-500",
+  },
+  connection_accepted: {
+    icon: <UserCheck size={14} />,
+    bg: "bg-emerald-500/10 dark:bg-emerald-500/20",
+    border: "border-emerald-200 dark:border-emerald-800/40",
+    text: "text-emerald-600 dark:text-emerald-400",
+    dot: "bg-emerald-500",
+  },
+  connection_rejected: {
+    icon: <AlertTriangle size={14} />,
+    bg: "bg-rose-500/10 dark:bg-rose-500/20",
+    border: "border-rose-200 dark:border-rose-800/40",
+    text: "text-rose-600 dark:text-rose-400",
+    dot: "bg-rose-500",
+  },
+  course_approved: {
+    icon: <CheckCircle size={14} />,
+    bg: "bg-emerald-500/10 dark:bg-emerald-500/20",
+    border: "border-emerald-200 dark:border-emerald-800/40",
+    text: "text-emerald-600 dark:text-emerald-400",
+    dot: "bg-emerald-500",
+  },
+  course_rejected: {
+    icon: <AlertTriangle size={14} />,
+    bg: "bg-rose-500/10 dark:bg-rose-500/20",
+    border: "border-rose-200 dark:border-rose-800/40",
+    text: "text-rose-600 dark:text-rose-400",
+    dot: "bg-rose-500",
+  },
+  role_updated: {
+    icon: <Info size={14} />,
+    bg: "bg-cyan-500/10 dark:bg-cyan-500/20",
+    border: "border-cyan-200 dark:border-cyan-800/40",
+    text: "text-cyan-600 dark:text-cyan-400",
+    dot: "bg-cyan-500",
+  },
 };
 
 const NotificationBell = () => {
   const { user } = useAuth();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
+  const [nowTs, setNowTs] = useState(() => Date.now());
   const [activeTab, setActiveTab] = useState("all"); // "all" | "unread"
   const [notifications, setNotifications] = useState([]); // admin broadcast notifications
   const [userNotifs, setUserNotifs] = useState([]); // persistent user-specific notifications
@@ -178,21 +223,25 @@ const NotificationBell = () => {
     }
   }, []);
 
-  const fetchUserNotifs = useCallback(async () => {
-    if (!user?.email) return;
-    try {
-      const res = await apiClient.get(
-        `/user-notifications?email=${encodeURIComponent(user.email)}`
-      );
-      setUserNotifs(res.data || []);
-    } catch (err) {
-      console.warn("[NotificationBell] fetchUserNotifs warning:", err?.message);
-    }
-  }, [user?.email]);
+  const fetchUserNotifs = useCallback(
+    async (forceRefresh = false) => {
+      if (!user?.email) return;
+      try {
+        const res = await apiClient.get(
+          `/user-notifications?email=${encodeURIComponent(user.email)}`,
+          { forceRefresh }
+        );
+        setUserNotifs(res.data || []);
+      } catch (err) {
+        console.warn("[NotificationBell] fetchUserNotifs warning:", err?.message);
+      }
+    },
+    [user?.email]
+  );
 
   useEffect(() => {
     fetchNotifications();
-    fetchUserNotifs();
+    fetchUserNotifs(true);
 
     const socket = getSocket();
     if (!socket.connected) socket.connect();
@@ -206,6 +255,7 @@ const NotificationBell = () => {
       if (user?.email) {
         socket.emit("presence:join", { email: user.email });
         socket.emit("presence:join", { email: user.email.toLowerCase() });
+        fetchUserNotifs(true);
       }
     };
     socket.on("connect", onConnect);
@@ -217,22 +267,65 @@ const NotificationBell = () => {
     socket.on("notification:new", onNew);
     socket.on("notification:deleted", onDeleted);
 
-    // Persistent user-specific notifications (course events, videos, schedules)
+    // Persistent user-specific notifications (requests, course events, videos, schedules)
     const onUserNotif = (notif) => {
       setUserNotifs((prev) => {
-        if (prev.some((n) => n._id === notif._id)) return prev;
+        if (prev.some((n) => String(n._id) === String(notif._id))) return prev;
         return [notif, ...prev];
       });
 
-      // Avoid duplicate top toast for chat/appeals since BottomNotificationPopup handles them
-      const isChatOrAppeal = ["chat_message", "course_appeal", "appeal_reply", "restriction_lifted"].includes(notif?.type);
-      if (!isChatOrAppeal) {
+      // Avoid duplicate top toast for types handled by BottomNotificationPopup
+      const handledByBottomPopup = [
+        "chat_message",
+        "course_appeal",
+        "appeal_reply",
+        "restriction_lifted",
+        "meeting_joined",
+        "connection_request",
+        "connection_accepted",
+        "schedule_invite",
+        "schedule_accepted",
+        "team_invite",
+      ].includes(notif?.type);
+      if (!handledByBottomPopup) {
         toast.info(notif.title || "New Notification", {
           description: notif.message,
         });
       }
     };
+    const onUserNotifUpdated = (patch) => {
+      if (!patch) return;
+      setUserNotifs((prev) =>
+        prev.map((n) => {
+          const matchesRequest =
+            patch.requestId && String(n.requestId || "") === String(patch.requestId);
+          const matchesId = patch._id && String(n._id) === String(patch._id);
+          if (!matchesRequest && !matchesId) return n;
+          return {
+            ...n,
+            isRead: patch.isRead ?? n.isRead,
+            responded: patch.responded ?? n.responded,
+          };
+        })
+      );
+    };
+    const onUserNotifRemoved = (target) => {
+      if (!target) return;
+      setUserNotifs((prev) =>
+        prev.filter((n) => {
+          if (target.requestId && String(n.requestId || "") === String(target.requestId)) {
+            return false;
+          }
+          if (target._id && String(n._id) === String(target._id)) {
+            return false;
+          }
+          return true;
+        })
+      );
+    };
     socket.on("user-notification:new", onUserNotif);
+    socket.on("user-notification:updated", onUserNotifUpdated);
+    socket.on("user-notification:removed", onUserNotifRemoved);
 
     const handleClickOutside = (e) => {
       if (bellRef.current && !bellRef.current.contains(e.target)) {
@@ -251,6 +344,8 @@ const NotificationBell = () => {
       socket.off("notification:new", onNew);
       socket.off("notification:deleted", onDeleted);
       socket.off("user-notification:new", onUserNotif);
+      socket.off("user-notification:updated", onUserNotifUpdated);
+      socket.off("user-notification:removed", onUserNotifRemoved);
       document.removeEventListener("mousedown", handleClickOutside);
       document.removeEventListener("keydown", handleKeyDown);
     };
@@ -311,7 +406,7 @@ const NotificationBell = () => {
 
   const formatTime = (iso) => {
     if (!iso) return "";
-    const diff = Date.now() - new Date(iso).getTime();
+    const diff = Math.max(0, nowTs - new Date(iso).getTime());
     const mins = Math.floor(diff / 60000);
     if (mins < 1) return "just now";
     if (mins < 60) return `${mins}m ago`;
@@ -324,6 +419,7 @@ const NotificationBell = () => {
     <div className="relative" ref={bellRef}>
       <button
         onClick={() => {
+          setNowTs(Date.now());
           setOpen((o) => !o);
         }}
         className={`relative flex items-center justify-center w-9 h-9 rounded-xl transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
@@ -371,7 +467,10 @@ const NotificationBell = () => {
                 </div>
                 <div className="flex items-center gap-1">
                   <button
-                    onClick={fetchNotifications}
+                    onClick={() => {
+                      fetchNotifications();
+                      fetchUserNotifs(true);
+                    }}
                     className="p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 rounded-lg hover:bg-slate-200/50 dark:hover:bg-slate-800 transition-colors"
                     title="Refresh"
                   >
@@ -453,6 +552,12 @@ const NotificationBell = () => {
                             setOpen(false);
                           } else if (n.link || n.actionUrl) {
                             navigate(n.link || n.actionUrl);
+                            setOpen(false);
+                          } else if (n.type === "connection_request") {
+                            navigate("/requests");
+                            setOpen(false);
+                          } else if (n.type === "connection_accepted" || n.type?.startsWith("schedule_")) {
+                            navigate("/message");
                             setOpen(false);
                           }
                         } else {
@@ -545,7 +650,7 @@ const NotificationBell = () => {
         notification={selectedInviteNotif}
         onClose={() => setSelectedInviteNotif(null)}
         onResponded={(status, tId) => {
-          fetchUserNotifs();
+          fetchUserNotifs(true);
           setUserNotifs((prev) =>
             prev.map((item) =>
               item._id === selectedInviteNotif?._id || item.teamId === tId

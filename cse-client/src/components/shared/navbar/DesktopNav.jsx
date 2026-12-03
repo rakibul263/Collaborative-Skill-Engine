@@ -136,6 +136,11 @@ const DesktopNav = ({ items }) => {
                       {item.icon}
                     </span>
                     <span>{item.name}</span>
+                    {item.count > 0 && (
+                      <span className="px-1.5 py-0.5 text-[9px] font-black bg-rose-500 text-white rounded-full leading-none shadow-xs">
+                        {item.count > 9 ? "9+" : item.count}
+                      </span>
+                    )}
                     {item.hasChildren && (
                       <ChevronDown
                         size={13}

@@ -42,7 +42,7 @@ const BottomNotificationPopup = () => {
       if (!data) return;
 
       // Avoid immediate duplicate popups within 1.5s
-      const popupKey = `${data.type || "msg"}-${data.senderEmail || ""}-${data.createdAt || Date.now()}`;
+      const popupKey = `${data.type || "msg"}-${data._id || data.requestId || ""}-${data.senderEmail || ""}-${data.createdAt || Date.now()}`;
       if (lastPopupIdRef.current === popupKey) return;
       lastPopupIdRef.current = popupKey;
 
@@ -76,17 +76,26 @@ const BottomNotificationPopup = () => {
       // Play sound
       playNotificationSound("chime");
 
+      const fallbackUrl =
+        data.type === "connection_request"
+          ? "/requests"
+          : data.type === "team_invite"
+          ? "/teams"
+          : data.senderEmail
+          ? `/message?peer=${encodeURIComponent(data.senderEmail)}`
+          : "/message";
+
       // Set popup data
       setActivePopup({
         id: popupKey,
         type: data.type || "chat_message",
         title: data.title || (data.senderName ? `SMS from ${data.senderName}` : "New Message"),
         message: data.message || "You have a new message.",
-        senderName: data.senderName || data.learnerName || "User",
+        senderName: data.senderName || data.learnerName || data.title || "User",
         senderEmail: data.senderEmail || data.learnerEmail || "",
         senderImage: data.senderImage || data.senderPhoto || "",
         courseTitle: data.courseTitle || "",
-        actionUrl: data.actionUrl || data.link || (data.senderEmail ? `/message?peer=${encodeURIComponent(data.senderEmail)}` : "/message"),
+        actionUrl: data.actionUrl || data.link || fallbackUrl,
         createdAt: data.createdAt || new Date().toISOString(),
       });
 
@@ -145,7 +154,7 @@ const BottomNotificationPopup = () => {
       triggerPopup(payload);
     };
 
-    // 2. Persistent user notification event (course updates, appeals, replies, meeting joins)
+    // 2. Persistent user notification event (requests, invites, course updates, appeals, replies, meeting joins)
     const handleUserNotification = (notif) => {
       if (!notif) return;
       if (
@@ -153,7 +162,12 @@ const BottomNotificationPopup = () => {
         notif.type === "course_appeal" ||
         notif.type === "appeal_reply" ||
         notif.type === "restriction_lifted" ||
-        notif.type === "meeting_joined"
+        notif.type === "meeting_joined" ||
+        notif.type === "connection_request" ||
+        notif.type === "connection_accepted" ||
+        notif.type === "schedule_invite" ||
+        notif.type === "schedule_accepted" ||
+        notif.type === "team_invite"
       ) {
         triggerPopup(notif);
       }
@@ -226,6 +240,16 @@ const BottomNotificationPopup = () => {
                     ? "INSTRUCTOR REPLY"
                     : activePopup.type === "meeting_joined"
                     ? "MEETING JOINED"
+                    : activePopup.type === "connection_request"
+                    ? "CONNECTION REQUEST"
+                    : activePopup.type === "connection_accepted"
+                    ? "REQUEST ACCEPTED"
+                    : activePopup.type === "schedule_invite"
+                    ? "MEETING REQUEST"
+                    : activePopup.type === "schedule_accepted"
+                    ? "MEETING ACCEPTED"
+                    : activePopup.type === "team_invite"
+                    ? "SQUAD INVITATION"
                     : "NEW SMS / MESSAGE"}
                 </span>
               </div>
@@ -299,6 +323,10 @@ const BottomNotificationPopup = () => {
                     ? "Open Appeals"
                     : activePopup.type === "meeting_joined"
                     ? "Join Meeting"
+                    : activePopup.type === "connection_request"
+                    ? "View Requests"
+                    : activePopup.type === "team_invite"
+                    ? "View Teams"
                     : "Open Chat"}
                 </span>
                 <ArrowRight className="w-3.5 h-3.5" />

@@ -329,6 +329,7 @@ const AuthProvider = ({ children } = {}) => {
     let onMessageInv = null;
     let onTeamsInv = null;
     let onAppealsInv = null;
+    let onUserNotifsInv = null;
 
     const unSubscribe = onAuthStateChanged(auth, async (currentUser) => {
       const socket = getSocket();
@@ -348,6 +349,11 @@ const AuthProvider = ({ children } = {}) => {
         socket.off("appeal:new", onAppealsInv);
         socket.off("appeal:updated", onAppealsInv);
         socket.off("enrollment:updated", onAppealsInv);
+      }
+      if (onUserNotifsInv) {
+        socket.off("user-notification:new", onUserNotifsInv);
+        socket.off("user-notification:updated", onUserNotifsInv);
+        socket.off("user-notification:removed", onUserNotifsInv);
       }
 
       if (!currentUser) {
@@ -384,7 +390,13 @@ const AuthProvider = ({ children } = {}) => {
         if (!socket.connected) socket.connect();
 
         onConnectionsInv = () =>
-          invalidateCachePrefixes(["/connections", "/find-mentors", "/conversations", "/experts"]);
+          invalidateCachePrefixes([
+            "/connections",
+            "/find-mentors",
+            "/conversations",
+            "/experts",
+            "/user-notifications",
+          ]);
         onConversationsInv = () => invalidateCachePrefixes(["/conversations"]);
         onMessageInv = (msg) => {
           invalidateCachePrefixes(["/conversations"]);
@@ -392,8 +404,9 @@ const AuthProvider = ({ children } = {}) => {
             invalidateCachePrefixes([`/conversations/${msg.conversationId}/messages`]);
           }
         };
-        onTeamsInv = () => invalidateCachePrefixes(["/api/teams", "/conversations"]);
-        onAppealsInv = () => invalidateCachePrefixes(["/studio", "/courses"]);
+        onTeamsInv = () => invalidateCachePrefixes(["/api/teams", "/conversations", "/user-notifications"]);
+        onAppealsInv = () => invalidateCachePrefixes(["/studio", "/courses", "/user-notifications"]);
+        onUserNotifsInv = () => invalidateCachePrefixes(["/user-notifications"]);
 
         socket.on("connections:updated", onConnectionsInv);
         socket.on("conversation:updated", onConversationsInv);
@@ -404,6 +417,9 @@ const AuthProvider = ({ children } = {}) => {
         socket.on("appeal:new", onAppealsInv);
         socket.on("appeal:updated", onAppealsInv);
         socket.on("enrollment:updated", onAppealsInv);
+        socket.on("user-notification:new", onUserNotifsInv);
+        socket.on("user-notification:updated", onUserNotifsInv);
+        socket.on("user-notification:removed", onUserNotifsInv);
 
         const joinPresence = () => {
           if (currentUser?.email) {
@@ -502,6 +518,11 @@ const AuthProvider = ({ children } = {}) => {
         socket.off("appeal:new", onAppealsInv);
         socket.off("appeal:updated", onAppealsInv);
         socket.off("enrollment:updated", onAppealsInv);
+      }
+      if (onUserNotifsInv) {
+        socket.off("user-notification:new", onUserNotifsInv);
+        socket.off("user-notification:updated", onUserNotifsInv);
+        socket.off("user-notification:removed", onUserNotifsInv);
       }
       if (visibilityHandler) {
         document.removeEventListener("visibilitychange", visibilityHandler);

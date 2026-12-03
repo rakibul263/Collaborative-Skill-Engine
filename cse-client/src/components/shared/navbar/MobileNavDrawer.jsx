@@ -127,6 +127,11 @@ const MobileNavDrawer = ({
                               {item.icon}
                             </span>
                             <span>{item.name}</span>
+                            {item.count > 0 && (
+                              <span className="px-1.5 py-0.5 text-[9px] font-black bg-rose-500 text-white rounded-full leading-none">
+                                {item.count > 9 ? "9+" : item.count}
+                              </span>
+                            )}
                           </span>
                           <ChevronDown
                             size={16}
@@ -162,8 +167,15 @@ const MobileNavDrawer = ({
                                   >
                                     {React.cloneElement(child.icon, { size: 14 })}
                                   </div>
-                                  <div>
-                                    <div className="font-bold">{child.title}</div>
+                                  <div className="flex-1 min-w-0">
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="font-bold">{child.title}</span>
+                                      {child.badge && (
+                                        <span className={`px-1.5 py-0.2 text-[9px] font-black rounded-md border ${child.badgeColor}`}>
+                                          {child.badge}
+                                        </span>
+                                      )}
+                                    </div>
                                     <div className="text-[10px] text-slate-400">
                                       {child.desc}
                                     </div>

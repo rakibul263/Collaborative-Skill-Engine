@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useCallback } from "react";
 import { NavLink, useLocation } from "react-router";
 import { motion } from "framer-motion";
 import {
@@ -22,6 +22,7 @@ import {
 import logoImg from "../../../assets/images/logo.png";
 import useAuth from "@/hooks/useAuth";
 import apiClient from "@/lib/apiClient";
+import { getSocket } from "@/lib/socket";
 
 import DesktopNav from "./DesktopNav";
 import NotificationBell from "./NotificationBell";
@@ -33,9 +34,12 @@ const Navbar = () => {
   const [isMobileOpen, setIsMobileOpen] = useState(false);
   const [eligRecord, setEligRecord] = useState({ email: "", value: null });
   const [scrolled, setScrolled] = useState(false);
+  const [pendingRecord, setPendingRecord] = useState({ email: "", count: 0 });
   const { user, loading, LogOut: handleLogOut } = useAuth();
 
   const userEmailKey = user?.email ? user.email.toLowerCase().trim() : "";
+  const pendingRequestCount =
+    userEmailKey && pendingRecord.email === userEmailKey ? pendingRecord.count : 0;
   const isDashboardEligible = useMemo(() => {
     if (!userEmailKey) return false;
     if (eligRecord.email === userEmailKey && eligRecord.value !== null) {
@@ -63,6 +67,46 @@ const Navbar = () => {
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
+
+  const fetchPendingRequestsCount = useCallback(
+    async (forceRefresh = false) => {
+      if (!user?.email || !userEmailKey) return;
+      try {
+        const res = await apiClient.get(
+          `/connections/requests/incoming?email=${encodeURIComponent(user.email)}`,
+          { forceRefresh }
+        );
+        const list = Array.isArray(res.data) ? res.data : [];
+        setPendingRecord({ email: userEmailKey, count: list.length });
+      } catch {
+        // Keep current count on transient failure
+      }
+    },
+    [user?.email, userEmailKey]
+  );
+
+  useEffect(() => {
+    if (!user?.email) return undefined;
+
+    void fetchPendingRequestsCount(false);
+
+    const socket = getSocket();
+    if (!socket.connected) socket.connect();
+
+    const onConnectionsUpdated = () => void fetchPendingRequestsCount(true);
+    const onUserNotif = (notif) => {
+      if (notif?.type === "connection_request") {
+        void fetchPendingRequestsCount(true);
+      }
+    };
+
+    socket.on("connections:updated", onConnectionsUpdated);
+    socket.on("user-notification:new", onUserNotif);
+    return () => {
+      socket.off("connections:updated", onConnectionsUpdated);
+      socket.off("user-notification:new", onUserNotif);
+    };
+  }, [user?.email, fetchPendingRequestsCount]);
 
   useEffect(() => {
     if (!userEmailKey) return;
@@ -150,6 +194,7 @@ const Navbar = () => {
       icon: <MessageSquare size={16} />,
       hasChildren: true,
       requiresAuth: true,
+      count: pendingRequestCount,
       children: [
         {
           title: "Direct Messages",
@@ -165,8 +210,11 @@ const Navbar = () => {
           path: "/requests",
           desc: "Mentorship & peer connection invites",
           icon: <UserCheck size={18} />,
-          badge: "Invites",
-          badgeColor: "bg-purple-500/10 text-purple-600 dark:text-purple-400 border-purple-500/20",
+          badge: pendingRequestCount > 0 ? `${pendingRequestCount} Pending` : "Invites",
+          badgeColor:
+            pendingRequestCount > 0
+              ? "bg-rose-500/15 text-rose-400 border-rose-500/30"
+              : "bg-purple-500/10 text-purple-600 dark:text-purple-400 border-purple-500/20",
           gradient: "from-purple-500 to-pink-500",
         },
       ],
