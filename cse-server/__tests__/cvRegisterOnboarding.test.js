@@ -9,6 +9,7 @@ const request = require("supertest");
 const express = require("express");
 const { registerCvParserRoutes } = require("../routes/cvParser.routes");
 const { registerCloudinaryRoutes } = require("../routes/cloudinary.routes");
+const { dedupeSkills, parseCv } = require("../services/cvParser.service");
 
 function buildCvTestApp() {
   const app = express();
@@ -160,5 +161,75 @@ describe("Cloudinary Signed Upload Routes (Auth & Pre-Registration)", () => {
       .update(`folder=profile_images&timestamp=${res.body.timestamp}test-secret-xyz`)
       .digest("hex");
     expect(res.body.signature).toBe(expectedSig);
+  });
+});
+
+describe("CV Skill Preservation & Custom Skill Extraction", () => {
+  test("dedupeSkills keeps unmapped custom skills intact and distinct (does not collapse into AI or C)", () => {
+    const out = dedupeSkills([
+      "ReactJS",
+      "NodeJS",
+      "Tailwind CSS",
+      "FastAPI",
+      "LangChain",
+      "Docker",
+      "PostgreSQL",
+      "C",
+      "C++",
+      "C#",
+    ]);
+
+    expect(out).toEqual(
+      expect.arrayContaining([
+        "React",
+        "Node.js",
+        "Tailwind CSS",
+        "FastAPI",
+        "LangChain",
+        "Docker",
+        "PostgreSQL",
+        "C",
+        "C++",
+        "C#",
+      ]),
+    );
+    expect(out).not.toContain("AI");
+  });
+
+  test("parseCv fallback extracts both canonical and custom skills (e.g. Tailwind CSS, C++, C#, PostgreSQL, Docker)", async () => {
+    const prevKey = process.env.GROQ_API_KEY;
+    delete process.env.GROQ_API_KEY;
+    try {
+      const result = await parseCv({
+        file: {
+          buffer: Buffer.from(
+            "Jane Doe\nFull Stack Developer\nTechnical Skills: React, Node.js, Tailwind CSS, Docker, PostgreSQL, Firebase, LangChain, C, C++, C#.\nBuilt production web apps and REST APIs.",
+          ),
+          mimetype: "text/plain",
+          originalname: "dev-cv.txt",
+        },
+        suggestLearn: false,
+      });
+
+      expect(result.teachSkills).toEqual(
+        expect.arrayContaining([
+          "React",
+          "Node.js",
+          "Tailwind CSS",
+          "Docker",
+          "PostgreSQL",
+          "Firebase",
+          "LangChain",
+          "C",
+          "C++",
+          "C#",
+        ]),
+      );
+      expect(result.teachSkills).not.toContain("AI");
+    } finally {
+      if (prevKey !== undefined) {
+        process.env.GROQ_API_KEY = prevKey;
+      }
+    }
   });
 });

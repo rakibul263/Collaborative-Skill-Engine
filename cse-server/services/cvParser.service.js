@@ -2,9 +2,19 @@ const { ChatGroq } = require("@langchain/groq");
 const { PDFParse } = require("pdf-parse");
 const mammoth = require("mammoth");
 const { INITIAL_SKILLS } = require("../data/initialSkills");
-const { normalize } = require("../utils/skillNormalize");
 
 const LLM_TIMEOUT_MS = 20000;
+
+/**
+ * Local CV skill key normalizer that preserves digits, `+`, and `#`
+ * so distinct languages/frameworks (e.g. C, C++, C#, Vue 3) never collide.
+ */
+const normalizeCvSkillKey = (s = "") =>
+  String(s)
+    .toLowerCase()
+    .replace(/\.js\b/g, "")
+    .replace(/\s+/g, "")
+    .replace(/[^a-z0-9+#]/g, "");
 
 const withTimeout = (promise, ms, label = "Request") =>
   Promise.race([
@@ -33,6 +43,8 @@ const KNOWN_SKILL_ALIASES = {
   mongo: "MongoDB",
   mongodb: "MongoDB",
   mysql: "MySQL",
+  postgres: "PostgreSQL",
+  postgresql: "PostgreSQL",
   python: "Python",
   django: "Django",
   figma: "Figma",
@@ -40,7 +52,55 @@ const KNOWN_SKILL_ALIASES = {
   ml: "Machine Learning",
   "machine learning": "Machine Learning",
   ai: "AI",
+  "artificial intelligence": "AI",
   seo: "SEO",
+  html5: "HTML",
+  css3: "CSS",
+  tailwind: "Tailwind CSS",
+  tailwindcss: "Tailwind CSS",
+  cpp: "C++",
+  "c++": "C++",
+  csharp: "C#",
+  "c#": "C#",
+  golang: "Go",
+  vuejs: "Vue.js",
+  vue: "Vue.js",
+  reactnative: "React Native",
+  "react native": "React Native",
+  aws: "AWS",
+  amazonwebservices: "AWS",
+  gcp: "Google Cloud",
+  googlecloud: "Google Cloud",
+  restapi: "REST API",
+  restapis: "REST API",
+  restfulapi: "REST API",
+  restfulapis: "REST API",
+  ux: "UX Design",
+  "ux design": "UX Design",
+  ui: "UI Design",
+  "ui design": "UI Design",
+};
+
+const EXTRA_CV_SKILLS = [
+  "C++", "C#", "Java", "Spring Boot", "Go", "Rust", "PHP", "Laravel",
+  "Ruby", "Ruby on Rails", "Swift", "Kotlin", "Dart", "Flutter",
+  "React Native", "Vue.js", "Angular", "Svelte", "Tailwind CSS", "Bootstrap",
+  "SASS", "SCSS", "Redux", "GraphQL", "REST API", "PostgreSQL", "SQLite",
+  "Redis", "Firebase", "Supabase", "Prisma", "Docker", "Kubernetes",
+  "Linux", "Git", "GitHub", "CI/CD", "AWS", "Google Cloud", "Azure",
+  "Nginx", "FastAPI", "Flask", "NestJS", "PyTorch", "TensorFlow",
+  "Scikit-Learn", "Pandas", "NumPy", "OpenCV", "LangChain", "RAG",
+  "NLP", "Deep Learning", "Computer Vision", "Data Structures",
+  "Algorithms", "Cybersecurity", "Postman", "Jest", "Vite", "Webpack",
+];
+
+const COMPOUND_SKILL_SPLITS = {
+  "html/css": ["HTML", "CSS"],
+  "html & css": ["HTML", "CSS"],
+  "ui/ux": ["UI Design", "UX Design"],
+  "ui/ux design": ["UI Design", "UX Design"],
+  "git/github": ["Git", "GitHub"],
+  "git & github": ["Git", "GitHub"],
 };
 
 const extractTextFromFile = async (file) => {
@@ -81,56 +141,71 @@ const matchToKnownSkill = (skillName) => {
   );
   if (exact) return exact;
 
-  const normInput = normalize(trimmed);
+  const normInput = normalizeCvSkillKey(trimmed);
+  if (!normInput) return null;
+
   const alias = KNOWN_SKILL_ALIASES[normInput] || KNOWN_SKILL_ALIASES[trimmed.toLowerCase()];
   if (alias) return alias;
 
-  const fuzzy = INITIAL_SKILLS.find((s) => normalize(s) === normInput);
+  const fuzzy = INITIAL_SKILLS.find((s) => normalizeCvSkillKey(s) === normInput);
   if (fuzzy) return fuzzy;
 
-  const partial = INITIAL_SKILLS.find(
-    (s) =>
-      normInput.includes(normalize(s)) || normalize(s).includes(normInput),
-  );
-  if (partial) return partial;
-
+  // Keep unmapped CV skills intact instead of substring-collapsing them into short tokens like "AI"
   return trimmed;
 };
 
+const expandSkillTokens = (skills = []) =>
+  skills.flatMap((raw) => {
+    const cleaned = String(raw || "").trim();
+    if (!cleaned) return [];
+    const splitMatch = COMPOUND_SKILL_SPLITS[cleaned.toLowerCase()];
+    return splitMatch ? splitMatch : [cleaned];
+  });
+
 const dedupeSkills = (skills) => {
   const seen = new Set();
-  return skills
+  return expandSkillTokens(skills)
     .map((s) => matchToKnownSkill(s))
     .filter(Boolean)
     .filter((s) => {
-      const key = normalize(s);
-      if (seen.has(key)) return false;
+      const key = normalizeCvSkillKey(s);
+      if (!key || seen.has(key)) return false;
       seen.add(key);
       return true;
     });
 };
 
+const matchesCvTerm = (text, term) => {
+  const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const pattern = new RegExp(`(?:^|[\\s,;/()|:\\-•*·])${escaped}(?=$|[\\s,;/().|:\\-])`, "i");
+  return pattern.test(text);
+};
+
 const fallbackExtractSkills = (cvText) => {
-  const lower = cvText.toLowerCase();
   const found = [];
 
-  for (const skill of INITIAL_SKILLS) {
-    const pattern = new RegExp(`\\b${skill.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i");
-    if (pattern.test(lower)) found.push(skill);
+  for (const skill of [...INITIAL_SKILLS, ...EXTRA_CV_SKILLS]) {
+    if (matchesCvTerm(cvText, skill)) found.push(skill);
   }
 
   for (const [alias, canonical] of Object.entries(KNOWN_SKILL_ALIASES)) {
     if (alias.length <= 2) continue;
-    const pattern = new RegExp(`\\b${alias.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i");
-    if (pattern.test(lower) && !found.includes(canonical)) found.push(canonical);
+    if (matchesCvTerm(cvText, alias) && !found.includes(canonical)) {
+      found.push(canonical);
+    }
+  }
+
+  // Standalone C only when not immediately part of C++ / C#
+  if (/(?:^|[\s,;/()|:\-])C(?=$|[\s,;/().|:\-])(?!\+|#)/.test(cvText)) {
+    found.push("C");
   }
 
   return dedupeSkills(found);
 };
 
 const fallbackSuggestLearn = (teachSkills) => {
-  const owned = new Set(teachSkills.map((s) => normalize(s)));
-  const suggestions = INITIAL_SKILLS.filter((s) => !owned.has(normalize(s)));
+  const owned = new Set(teachSkills.map((s) => normalizeCvSkillKey(s)));
+  const suggestions = INITIAL_SKILLS.filter((s) => !owned.has(normalizeCvSkillKey(s)));
 
   const priority = [
     "TypeScript",
@@ -237,8 +312,9 @@ Output ONLY valid JSON with this schema:
   }
 }
 Rules:
-- teachSkills: extract ALL technical and creative skills from the CV (programming, design, tools, frameworks).
-- Use standard skill names (e.g. "JavaScript" not "JS", "Node.js" not "NodeJS").
+- teachSkills: extract ALL technical and creative skills from the CV (programming languages, frameworks, libraries, databases, tools, cloud, DevOps, design tools). Return EVERY skill even if it is not listed in KNOWN PLATFORM SKILLS—new custom skills like "Tailwind CSS", "Docker", "PostgreSQL", "LangChain", "C++", "Firebase", etc. will be created automatically.
+- Return atomic individual skill names as separate items (e.g. "HTML" and "CSS" separately, not "HTML/CSS"; "Git" and "GitHub" separately).
+- Use clean standard names (e.g. "JavaScript" not "JS", "Node.js" not "NodeJS").
 - suggestedLearnSkills: only when suggestLearn=true. Suggest 4-8 skills the person does NOT already have but would benefit from learning based on their background and career trajectory. Do NOT repeat teachSkills.
 - profileDetails: extract every useful profile field you can find.
 - If a field is missing, use empty string or empty array.`;
