@@ -88,11 +88,25 @@ const globalApiLimiter = createLimiter({
   },
 });
 
+/**
+ * Pre-Registration CV Onboarding Rate Limiter
+ * Allows unauthenticated Step-2 CV skill extraction during registration while capping IP abuse
+ */
+const cvOnboardingLimiter = createLimiter({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 15, // Max 15 pre-registration CV parses / AI suggest calls per 15 min per IP
+  message: {
+    message: "Too many CV upload attempts. Please wait a few minutes and try again.",
+    code: "CV_ONBOARDING_RATE_LIMIT_EXCEEDED",
+  },
+});
+
 module.exports = {
   authLimiter,
   aiAdvisorLimiter,
   codeExecutionLimiter,
   paymentLimiter,
   globalApiLimiter,
+  cvOnboardingLimiter,
 };
 
