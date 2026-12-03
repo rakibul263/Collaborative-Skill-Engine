@@ -97,11 +97,30 @@ const registerUserNotificationRoutes = (app, { userNotificationsCollection, io }
 const createUserNotification = async (
   userNotificationsCollection,
   io,
-  { recipientEmail, type, title, message, scheduleId, courseId, lessonId }
+  {
+    recipientEmail,
+    type,
+    title,
+    message,
+    scheduleId,
+    courseId,
+    lessonId,
+    requestId,
+    senderEmail,
+    senderName,
+    senderImage,
+    actionUrl,
+    link,
+    extra = {},
+  }
 ) => {
-  const cleanEmail = String(recipientEmail).trim().toLowerCase();
+  const rawRecipient = String(recipientEmail || "").trim();
+  const cleanEmail = rawRecipient.toLowerCase();
+  if (!cleanEmail) return null;
+
   const now = new Date().toISOString();
   const doc = {
+    ...extra,
     recipientEmail: cleanEmail,
     type,
     title,
@@ -109,6 +128,12 @@ const createUserNotification = async (
     scheduleId: scheduleId ? String(scheduleId) : null,
     courseId: courseId ? String(courseId) : null,
     lessonId: lessonId ? String(lessonId) : null,
+    ...(requestId ? { requestId: String(requestId) } : {}),
+    ...(senderEmail ? { senderEmail: String(senderEmail).trim() } : {}),
+    ...(senderName ? { senderName: String(senderName).trim() } : {}),
+    ...(senderImage ? { senderImage: String(senderImage).trim() } : {}),
+    ...(actionUrl ? { actionUrl: String(actionUrl).trim() } : {}),
+    ...(link ? { link: String(link).trim() } : {}),
     isRead: false,
     createdAt: now,
   };
@@ -118,8 +143,8 @@ const createUserNotification = async (
   // Push in real-time to the recipient (both lowercase and original room)
   if (io) {
     io.to(`user:${cleanEmail}`).emit("user-notification:new", created);
-    if (recipientEmail !== cleanEmail) {
-      io.to(`user:${recipientEmail}`).emit("user-notification:new", created);
+    if (rawRecipient !== cleanEmail) {
+      io.to(`user:${rawRecipient}`).emit("user-notification:new", created);
     }
   }
   return created;

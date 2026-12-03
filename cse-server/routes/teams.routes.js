@@ -1,6 +1,7 @@
 const { ObjectId } = require("mongodb");
 const { verifyJWT } = require("../middleware/verifyJWT");
 const { escapeRegex } = require("../utils/userLookup");
+const { createUserNotification } = require("./userNotifications.routes");
 const {
   runGeneticSquadFormation,
   ROLE_DEFINITIONS,
@@ -237,30 +238,24 @@ const registerTeamsRoutes = (
       // 4. Notify invited members via userNotificationsCollection
       if (userNotificationsCollection) {
         for (const member of members) {
-          if (member.email !== leaderEmail) {
-            const notifDoc = {
-              recipientEmail: member.email,
+          const memberEmail = String(member.email || "").trim().toLowerCase();
+          if (memberEmail && memberEmail !== effectiveLeaderEmail) {
+            await createUserNotification(userNotificationsCollection, io, {
+              recipientEmail: memberEmail,
               type: "team_invite",
               title: `Squad Invitation: ${teamName}`,
-              message: `${leaderEmail} invited you to join the "${teamName}" project squad. Click to review details and accept or decline.`,
-              teamId: teamId.toString(),
-              conversationId,
-              teamName,
-              projectTopic: projectTopic || "Collaborative Project",
-              role: member.designatedRole || "Developer",
-              roleTitle: member.roleTitle || "Specialist",
-              fitPercent: member.fitPercent || 90,
-              isRead: false,
-              responded: null,
-              createdAt: new Date().toISOString(),
-            };
-            const insertResult = await userNotificationsCollection.insertOne(notifDoc);
-            const serializedNotif = { ...notifDoc, _id: insertResult.insertedId.toString() };
-
-            io?.to(`user:${member.email.toLowerCase()}`)?.emit("user-notification:new", serializedNotif);
-            io?.to(`user:${member.email.toLowerCase()}`)?.emit("notification:new", {
-              title: `Squad Invitation: ${teamName}`,
-              message: `${leaderEmail} invited you to join "${teamName}".`,
+              message: `${effectiveLeaderEmail} invited you to join the "${teamName}" project squad. Click to review details and accept or decline.`,
+              senderEmail: effectiveLeaderEmail,
+              extra: {
+                teamId: teamId.toString(),
+                conversationId,
+                teamName,
+                projectTopic: projectTopic || "Collaborative Project",
+                role: member.designatedRole || "Developer",
+                roleTitle: member.roleTitle || "Specialist",
+                fitPercent: member.fitPercent || 90,
+                responded: null,
+              },
             });
           }
         }
@@ -471,23 +466,18 @@ const registerTeamsRoutes = (
           );
 
           // Notify the team leader that user accepted
-          const leaderNotifDoc = {
+          await createUserNotification(userNotificationsCollection, io, {
             recipientEmail: team.leaderEmail,
             type: "team_update",
             title: `Invitation Accepted: ${team.teamName}`,
             message: `${memberName} accepted your invitation and joined "${team.teamName}" as ${member.roleTitle || member.role || "Member"}!`,
-            teamId: teamId.toString(),
-            conversationId: team.conversationId,
-            isRead: false,
-            createdAt: nowIso,
-          };
-          const leaderNotifRes = await userNotificationsCollection.insertOne(leaderNotifDoc);
-          const serializedLeaderNotif = { ...leaderNotifDoc, _id: leaderNotifRes.insertedId.toString() };
-
-          io?.to(`user:${team.leaderEmail.toLowerCase()}`)?.emit("user-notification:new", serializedLeaderNotif);
-          io?.to(`user:${team.leaderEmail.toLowerCase()}`)?.emit("notification:new", {
-            title: `Invitation Accepted: ${team.teamName}`,
-            message: `${memberName} joined "${team.teamName}"!`,
+            senderEmail: userEmail,
+            senderName: memberName,
+            actionUrl: "/teams",
+            extra: {
+              teamId: teamId.toString(),
+              conversationId: team.conversationId,
+            },
           });
         }
 
@@ -551,22 +541,17 @@ const registerTeamsRoutes = (
           );
 
           // Notify leader
-          const leaderNotifDoc = {
+          await createUserNotification(userNotificationsCollection, io, {
             recipientEmail: team.leaderEmail,
             type: "team_update",
             title: `Invitation Declined: ${team.teamName}`,
             message: `${memberName} declined the invitation to join "${team.teamName}".`,
-            teamId: teamId.toString(),
-            isRead: false,
-            createdAt: nowIso,
-          };
-          const leaderNotifRes = await userNotificationsCollection.insertOne(leaderNotifDoc);
-          const serializedLeaderNotif = { ...leaderNotifDoc, _id: leaderNotifRes.insertedId.toString() };
-
-          io?.to(`user:${team.leaderEmail.toLowerCase()}`)?.emit("user-notification:new", serializedLeaderNotif);
-          io?.to(`user:${team.leaderEmail.toLowerCase()}`)?.emit("notification:new", {
-            title: `Invitation Declined: ${team.teamName}`,
-            message: `${memberName} declined the invitation to join "${team.teamName}".`,
+            senderEmail: userEmail,
+            senderName: memberName,
+            actionUrl: "/teams",
+            extra: {
+              teamId: teamId.toString(),
+            },
           });
         }
 
@@ -648,19 +633,13 @@ const registerTeamsRoutes = (
 
       // Notify the removed member
       if (userNotificationsCollection) {
-        await userNotificationsCollection.insertOne({
+        await createUserNotification(userNotificationsCollection, io, {
           recipientEmail: memberEmail,
           type: "team_update",
           title: "Team Update",
           message: `You were removed from project team "${team.teamName}".`,
-          teamId,
-          isRead: false,
-          createdAt: new Date(),
-        });
-
-        io?.to(`user:${memberEmail.toLowerCase()}`)?.emit("notification:new", {
-          title: "Team Update",
-          message: `You were removed from project team "${team.teamName}".`,
+          actionUrl: "/teams",
+          extra: { teamId },
         });
       }
 
@@ -805,19 +784,13 @@ const registerTeamsRoutes = (
       if (userNotificationsCollection) {
         for (const memberEmail of allMemberEmails) {
           if (memberEmail.toLowerCase() !== leaderEmail) {
-            await userNotificationsCollection.insertOne({
+            await createUserNotification(userNotificationsCollection, io, {
               recipientEmail: memberEmail,
               type: "team_disbanded",
               title: `Squad Disbanded: ${team.teamName}`,
               message: `Team "${team.teamName}" and its messenger workspace have been deleted by the team leader (${team.leaderEmail}).`,
-              teamId,
-              isRead: false,
-              createdAt: new Date(),
-            });
-
-            io?.to(`user:${memberEmail.toLowerCase()}`)?.emit("notification:new", {
-              title: `Squad Disbanded: ${team.teamName}`,
-              message: `Team "${team.teamName}" was deleted by the team leader.`,
+              actionUrl: "/teams",
+              extra: { teamId },
             });
           }
         }

@@ -57,9 +57,11 @@ const logAdminAction = async (adminAuditLogsCollection, { adminEmail, action, ta
 
 // ── Notification Helper ──
 const insertUserNotification = async (userNotificationsCollection, io, { recipientEmail, type, title, message, extra = {} }) => {
-  if (!userNotificationsCollection) return;
+  if (!userNotificationsCollection || !recipientEmail) return;
+  const rawRecipient = String(recipientEmail).trim();
+  const cleanRecipient = rawRecipient.toLowerCase();
   const doc = {
-    recipientEmail,
+    recipientEmail: cleanRecipient,
     type,
     title,
     message,
@@ -69,7 +71,11 @@ const insertUserNotification = async (userNotificationsCollection, io, { recipie
   };
   const result = await userNotificationsCollection.insertOne(doc);
   if (io) {
-    io.to(`user:${recipientEmail}`).emit("userNotification:new", { ...doc, _id: result.insertedId.toString() });
+    const payload = { ...doc, _id: result.insertedId.toString() };
+    io.to(`user:${cleanRecipient}`).emit("user-notification:new", payload);
+    if (rawRecipient !== cleanRecipient) {
+      io.to(`user:${rawRecipient}`).emit("user-notification:new", payload);
+    }
   }
 };
 

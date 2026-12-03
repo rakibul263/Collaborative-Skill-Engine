@@ -109,8 +109,11 @@ const registerScheduleRoutes = (
 
       // Emit to both participants
       if (io) {
-        io.to(`user:${schedulerEmail}`).emit("schedule:new", serialized);
+        io.to(`user:${effectiveSchedulerEmail}`).emit("schedule:new", serialized);
         io.to(`user:${inviteeEmail}`).emit("schedule:new", serialized);
+        if (inviteeEmail && inviteeEmail.toLowerCase() !== inviteeEmail) {
+          io.to(`user:${inviteeEmail.toLowerCase()}`).emit("schedule:new", serialized);
+        }
       }
 
       // Persist notification for the invitee
@@ -121,6 +124,9 @@ const registerScheduleRoutes = (
           title: "Meeting Invitation",
           message: `You have a new meeting request: "${title.trim()}"`,
           scheduleId: result.insertedId,
+          senderEmail: effectiveSchedulerEmail,
+          actionUrl: "/message",
+          link: "/message",
         });
       }
 
@@ -221,8 +227,20 @@ const registerScheduleRoutes = (
 
       // Emit to both participants
       if (io) {
-        io.to(`user:${schedule.schedulerEmail}`).emit("schedule:updated", serialized);
-        io.to(`user:${schedule.inviteeEmail}`).emit("schedule:updated", serialized);
+        const schedClean = String(schedule.schedulerEmail || "").trim();
+        const invClean = String(schedule.inviteeEmail || "").trim();
+        if (schedClean) {
+          io.to(`user:${schedClean}`).emit("schedule:updated", serialized);
+          if (schedClean.toLowerCase() !== schedClean) {
+            io.to(`user:${schedClean.toLowerCase()}`).emit("schedule:updated", serialized);
+          }
+        }
+        if (invClean) {
+          io.to(`user:${invClean}`).emit("schedule:updated", serialized);
+          if (invClean.toLowerCase() !== invClean) {
+            io.to(`user:${invClean.toLowerCase()}`).emit("schedule:updated", serialized);
+          }
+        }
       }
 
       // Persist notification for the scheduler (they get notified of accept/reject)
@@ -236,6 +254,9 @@ const registerScheduleRoutes = (
             ? `Your meeting "${schedule.title}" was accepted.`
             : `Your meeting "${schedule.title}" was rejected.`,
           scheduleId: schedule._id,
+          senderEmail: schedule.inviteeEmail,
+          actionUrl: "/message",
+          link: "/message",
         });
       }
 
