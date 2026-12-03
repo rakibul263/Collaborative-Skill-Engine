@@ -87,12 +87,17 @@ const validateCvFile = (file) => {
 };
 
 /**
- * Normalises a skill string for case-insensitive deduplication.
+ * Normalises a skill string for case-insensitive deduplication while
+ * keeping digits, `+`, and `#` so languages like C, C++, and C# stay distinct.
  * @param {string} s
  * @returns {string}
  */
 const normaliseSkill = (s) =>
-  s.toLowerCase().replace(/\.js/g, "").replace(/\s+/g, "").replace(/[^a-z]/g, "");
+  String(s || "")
+    .toLowerCase()
+    .replace(/\.js\b/g, "")
+    .replace(/\s+/g, "")
+    .replace(/[^a-z0-9+#]/g, "");
 
 /**
  * Merges AI-detected skills into the current skill selection state.
@@ -100,7 +105,7 @@ const normaliseSkill = (s) =>
  * Matching priority for each skill in aiSkills:
  *  1. Exact case-insensitive match against INITIAL_SKILLS → select existing canonical entry
  *  2. Normalised match against INITIAL_SKILLS → select existing canonical entry
- *  3. Case-insensitive match against currentCustom → skip (already exists)
+ *  3. Case-insensitive / normalised match against currentCustom / newCustom → select it
  *  4. None of the above → create new custom skill and select it
  *
  * @param {"teach"|"learn"} _type - The skill type
@@ -115,9 +120,11 @@ const mergeAiSkills = (_type, currentSelected, currentCustom, aiSkills) => {
 
   const initialSkillsLower = INITIAL_SKILLS.map((s) => s.toLowerCase());
   const initialSkillsNormalised = INITIAL_SKILLS.map((s) => normaliseSkill(s));
-  const currentCustomLower = currentCustom.map((s) => s.toLowerCase());
 
-  for (const aiSkill of aiSkills) {
+  for (const rawSkill of aiSkills || []) {
+    const aiSkill = String(rawSkill || "").trim();
+    if (!aiSkill) continue;
+
     const aiSkillLower = aiSkill.toLowerCase();
     const aiSkillNormalised = normaliseSkill(aiSkill);
 
@@ -132,7 +139,7 @@ const mergeAiSkills = (_type, currentSelected, currentCustom, aiSkills) => {
     }
 
     // Step 2: Normalised match against INITIAL_SKILLS
-    const normIdx = initialSkillsNormalised.indexOf(aiSkillNormalised);
+    const normIdx = aiSkillNormalised ? initialSkillsNormalised.indexOf(aiSkillNormalised) : -1;
     if (normIdx !== -1) {
       const canonical = INITIAL_SKILLS[normIdx];
       if (!newSelected.includes(canonical)) {
@@ -141,24 +148,24 @@ const mergeAiSkills = (_type, currentSelected, currentCustom, aiSkills) => {
       continue;
     }
 
-    // Step 3: Case-insensitive match against currentCustom → skip
-    if (currentCustomLower.includes(aiSkillLower)) {
-      const existingCustom = currentCustom[currentCustomLower.indexOf(aiSkillLower)];
+    // Step 3: Match against already created custom skills (case-insensitive or normalised)
+    const existingCustomIdx = newCustom.findIndex(
+      (s) =>
+        s.toLowerCase() === aiSkillLower ||
+        (aiSkillNormalised && normaliseSkill(s) === aiSkillNormalised)
+    );
+    if (existingCustomIdx !== -1) {
+      const existingCustom = newCustom[existingCustomIdx];
       if (!newSelected.includes(existingCustom)) {
         newSelected.push(existingCustom);
       }
       continue;
     }
 
-    // Step 4: New custom skill
-    const newCustomLower = newCustom.map((s) => s.toLowerCase());
-    if (!newCustomLower.includes(aiSkillLower)) {
-      newCustom.push(aiSkill);
-    }
-    const addedCustomIdx = newCustom.map((s) => s.toLowerCase()).indexOf(aiSkillLower);
-    const addedCustom = newCustom[addedCustomIdx];
-    if (!newSelected.includes(addedCustom)) {
-      newSelected.push(addedCustom);
+    // Step 4: Create new custom skill and select it immediately
+    newCustom.push(aiSkill);
+    if (!newSelected.includes(aiSkill)) {
+      newSelected.push(aiSkill);
     }
   }
 
@@ -208,6 +215,8 @@ const Register = () => {
   const [searchQuery, setSearchQuery] = useState({ teach: "", learn: "" });
   const [customSkills, setCustomSkills] = useState({ teach: [], learn: [] });
   const [cvText, setCvText] = useState("");
+  const [uploadedCv, setUploadedCv] = useState(null);
+  const [parsingCvName, setParsingCvName] = useState("");
   const [isCvParsing, setIsCvParsing] = useState(false);
   const [isLearnSuggesting, setIsLearnSuggesting] = useState(false);
   const [cvError, setCvError] = useState("");
@@ -268,7 +277,8 @@ const Register = () => {
   };
 
   const handleImageUpload = async (e) => {
-    const file = e.target.files[0];
+    const inputEl = e.target;
+    const file = inputEl.files?.[0];
     if (!file) return;
     setIsUploading(true);
     try {
@@ -286,7 +296,7 @@ const Register = () => {
           "Could not upload profile picture. Please try again."
       );
     } finally {
-      e.target.value = "";
+      inputEl.value = "";
       setIsUploading(false);
     }
   };
@@ -303,30 +313,34 @@ const Register = () => {
 
   const addOtherSkill = (type) => {
     const val = otherSkill[type].trim();
-    if (
-      val &&
-      !INITIAL_SKILLS.includes(val) &&
-      !customSkills[type].includes(val)
-    ) {
-      setCustomSkills((prev) => ({ ...prev, [type]: [val, ...prev[type]] }));
-      toggleSkill(type, val);
-      setOtherSkill((prev) => ({ ...prev, [type]: "" }));
-      setShowOtherInput((prev) => ({ ...prev, [type]: false }));
-    }
+    if (!val) return;
+    const key = type === "teach" ? "teachSkills" : "learnSkills";
+    const { newSelected, newCustom } = mergeAiSkills(
+      type,
+      formData[key],
+      customSkills[type],
+      [val]
+    );
+    setFormData((prev) => ({ ...prev, [key]: newSelected }));
+    setCustomSkills((prev) => ({ ...prev, [type]: newCustom }));
+    setOtherSkill((prev) => ({ ...prev, [type]: "" }));
+    setShowOtherInput((prev) => ({ ...prev, [type]: false }));
   };
 
   const handleCvUpload = async (e) => {
     setCvError("");
-    const file = e.target.files[0];
+    const inputEl = e.target;
+    const file = inputEl.files?.[0];
     if (!file) return;
 
     const validationError = validateCvFile(file);
     if (validationError) {
       setCvError(validationError);
-      e.target.value = "";
+      inputEl.value = "";
       return;
     }
 
+    setParsingCvName(file.name);
     setIsCvParsing(true);
     const data = new FormData();
     data.append("cv", file);
@@ -347,7 +361,11 @@ const Register = () => {
           });
 
       clearTimeout(timeoutId);
-      const { teachSkills: detected = [], cvText: extractedText = "" } = res.data;
+      const {
+        teachSkills: detected = [],
+        cvText: extractedText = "",
+        profileDetails = {},
+      } = res.data;
 
       const { newSelected, newCustom } = mergeAiSkills(
         "teach",
@@ -355,16 +373,32 @@ const Register = () => {
         customSkills.teach,
         detected
       );
+      const createdCustomCount = Math.max(0, newCustom.length - customSkills.teach.length);
 
-      setFormData((prev) => ({ ...prev, teachSkills: newSelected }));
+      setFormData((prev) => ({
+        ...prev,
+        teachSkills: newSelected,
+        education: prev.education || profileDetails?.education || "",
+      }));
       setCustomSkills((prev) => ({ ...prev, teach: newCustom }));
       setCvText(extractedText);
+      setUploadedCv({
+        name: file.name,
+        size: file.size,
+        detectedCount: detected.length,
+        customAddedCount: createdCustomCount,
+      });
 
       if (detected.length === 0) {
-        setCvError("No skills were detected in your CV.");
+        setCvError("CV uploaded, but no skills were auto-detected. You can select or add skills below.");
+      } else {
+        toast.success(
+          `CV "${file.name}" uploaded — ${detected.length} skill${detected.length === 1 ? "" : "s"} selected${createdCustomCount > 0 ? ` (${createdCustomCount} new custom added)` : ""}.`
+        );
       }
     } catch (err) {
       clearTimeout(timeoutId);
+      setUploadedCv(null);
       if (err.name === "CanceledError" || err.name === "AbortError" || err.code === "ERR_CANCELED") {
         setCvError("CV upload timed out. Please try again.");
       } else if (err.response) {
@@ -373,6 +407,8 @@ const Register = () => {
         setCvError(err.message || "CV upload failed due to a network error. Please check your connection.");
       }
     } finally {
+      inputEl.value = "";
+      setParsingCvName("");
       setIsCvParsing(false);
     }
   };
@@ -693,22 +729,47 @@ const Register = () => {
                     className={`flex items-center gap-3 p-4 rounded-2xl border-2 border-dashed transition-all cursor-pointer ${
                       isCvParsing
                         ? "border-indigo-500/50 bg-indigo-500/10 cursor-not-allowed"
+                        : uploadedCv
+                        ? "border-emerald-500/50 bg-emerald-500/10 hover:bg-emerald-500/15"
                         : "border-slate-800 hover:border-indigo-500/40 bg-slate-900/60 hover:bg-slate-900"
                     }`}
                   >
-                    <div className="flex-shrink-0 w-10 h-10 rounded-xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center">
+                    <div
+                      className={`flex-shrink-0 w-10 h-10 rounded-xl border flex items-center justify-center ${
+                        uploadedCv && !isCvParsing
+                          ? "bg-emerald-500/15 border-emerald-500/30"
+                          : "bg-indigo-500/10 border-indigo-500/20"
+                      }`}
+                    >
                       {isCvParsing ? (
                         <LoadingSpinner size="sm" showGlow={false} />
+                      ) : uploadedCv ? (
+                        <CheckCircle2 className="text-emerald-400" size={20} />
                       ) : (
                         <Upload className="text-indigo-400" size={18} />
                       )}
                     </div>
                     <div className="flex-1 min-w-0">
-                      <p className="text-xs font-bold text-slate-200">
-                        {isCvParsing ? "Analysing your CV with AI..." : "Upload CV / Resume"}
-                      </p>
-                      <p className="text-[10px] font-medium text-slate-400 truncate">
-                        PDF, DOCX, or TXT · Max 5 MB
+                      <div className="flex items-center gap-2">
+                        <p className="text-xs font-bold text-slate-200 truncate">
+                          {isCvParsing
+                            ? `Analysing ${parsingCvName || "your CV"} with AI...`
+                            : uploadedCv
+                            ? uploadedCv.name
+                            : "Upload CV / Resume"}
+                        </p>
+                        {uploadedCv && !isCvParsing && (
+                          <span className="flex-shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                            CV Uploaded
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[10px] font-medium text-slate-400 truncate mt-0.5">
+                        {isCvParsing
+                          ? "Extracting existing and custom skills..."
+                          : uploadedCv
+                          ? `${uploadedCv.detectedCount} skill${uploadedCv.detectedCount === 1 ? "" : "s"} selected${uploadedCv.customAddedCount > 0 ? ` · ${uploadedCv.customAddedCount} custom created` : ""} · Click to replace CV`
+                          : "PDF, DOCX, or TXT · Max 5 MB"}
                       </p>
                     </div>
                     <input
@@ -722,7 +783,9 @@ const Register = () => {
                   {cvError && (
                     <p
                       className={`text-[11px] font-bold px-1 ${
-                        cvError.startsWith("No skills") ? "text-amber-400" : "text-rose-400"
+                        cvError.startsWith("No skills") || cvError.startsWith("CV uploaded")
+                          ? "text-amber-400"
+                          : "text-rose-400"
                       }`}
                     >
                       {cvError}
@@ -929,9 +992,16 @@ const SkillSelector = ({
 }) => (
   <div className="space-y-2.5">
     <div className="flex justify-between items-center px-0.5">
-      <h3 className="text-xs font-bold text-slate-300 flex items-center gap-2">
-        <Sparkles size={14} className="text-indigo-400" /> {label}
-      </h3>
+      <div className="flex items-center gap-2">
+        <h3 className="text-xs font-bold text-slate-300 flex items-center gap-2">
+          <Sparkles size={14} className="text-indigo-400" /> {label}
+        </h3>
+        {selected.length > 0 && (
+          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">
+            {selected.length} selected
+          </span>
+        )}
+      </div>
       <div className="relative">
         <Search
           size={12}
@@ -947,7 +1017,7 @@ const SkillSelector = ({
       </div>
     </div>
 
-    <div className="flex flex-wrap gap-2 max-h-32 overflow-y-auto p-1 bg-slate-900/60 border border-slate-800/80 rounded-2xl custom-scrollbar">
+    <div className="flex flex-wrap gap-2 max-h-40 overflow-y-auto p-1.5 bg-slate-900/60 border border-slate-800/80 rounded-2xl custom-scrollbar">
       {showOther ? (
         <div className="flex gap-1.5 w-full">
           <input
