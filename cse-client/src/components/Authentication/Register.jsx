@@ -24,8 +24,12 @@ import axios from "axios";
 import { updateProfile } from "firebase/auth";
 import LoginButton from "../shared/LoginButton/LoginButton";
 import useAuth from "@/hooks/useAuth";
+import { auth } from "@/firebase/firebase.init";
+import apiClient from "@/lib/apiClient";
 import LogoImg from "@/assets/images/logo.png";
 import { LoadingSpinner, ButtonSpinner } from "@/components/shared/loading/LoadingSpinner";
+
+const API_URL = import.meta.env.VITE_API_URL || "http://localhost:3000";
 
 const INITIAL_SKILLS = [
   "HTML",
@@ -379,11 +383,15 @@ const Register = () => {
     const timeoutId = setTimeout(() => controller.abort(), 30_000);
 
     try {
-      const res = await axios.post(
-        `${import.meta.env.VITE_API_URL}/parse-cv`,
-        data,
-        { signal: controller.signal }
-      );
+      const hasSignedInSession = Boolean(auth?.currentUser);
+      const res = hasSignedInSession
+        ? await apiClient.post("/parse-cv", data, {
+            headers: { "Content-Type": "multipart/form-data" },
+            signal: controller.signal,
+          })
+        : await axios.post(`${API_URL}/parse-cv/register`, data, {
+            signal: controller.signal,
+          });
 
       clearTimeout(timeoutId);
       const { teachSkills: detected = [], cvText: extractedText = "" } = res.data;
@@ -409,7 +417,7 @@ const Register = () => {
       } else if (err.response) {
         setCvError(err.response.data?.message || "CV parsing failed. Please try again.");
       } else {
-        setCvError("CV upload failed due to a network error. Please check your connection.");
+        setCvError(err.message || "CV upload failed due to a network error. Please check your connection.");
       }
     } finally {
       setIsCvParsing(false);
@@ -428,11 +436,18 @@ const Register = () => {
     const timeoutId = setTimeout(() => controller.abort(), 30_000);
 
     try {
-      const res = await axios.post(
-        `${import.meta.env.VITE_API_URL}/parse-cv/suggest-learn`,
-        { cvText, teachSkills: formData.teachSkills },
-        { signal: controller.signal }
-      );
+      const hasSignedInSession = Boolean(auth?.currentUser);
+      const res = hasSignedInSession
+        ? await apiClient.post(
+            "/parse-cv/suggest-learn",
+            { cvText, teachSkills: formData.teachSkills },
+            { signal: controller.signal }
+          )
+        : await axios.post(
+            `${API_URL}/parse-cv/register/suggest-learn`,
+            { cvText, teachSkills: formData.teachSkills },
+            { signal: controller.signal }
+          );
 
       clearTimeout(timeoutId);
       const { suggestedLearnSkills: suggested = [] } = res.data;
@@ -456,7 +471,7 @@ const Register = () => {
       } else if (err.response) {
         setLearnError(err.response.data?.message || "Could not generate suggestions. Please try again.");
       } else {
-        setLearnError("Suggestion failed due to a network error. Please check your connection.");
+        setLearnError(err.message || "Suggestion failed due to a network error. Please check your connection.");
       }
     } finally {
       setIsLearnSuggesting(false);
@@ -517,7 +532,7 @@ const Register = () => {
         createdAt: new Date(),
       };
 
-      await axios.post(`${import.meta.env.VITE_API_URL}/users`, payload);
+      await axios.post(`${API_URL}/users`, payload);
 
       toast.success(`Welcome ${formData.fullName}! Your Skill Engine profile is live.`);
       navigate(from, { replace: true });
