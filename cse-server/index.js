@@ -25,10 +25,10 @@ const { registerTeamsRoutes } = require("./routes/teams.routes");
 const { registerHybridMentorRoutes } = require("./routes/hybridMentor.routes");
 const { registerCodeExecutionRoutes } = require("./routes/codeExecution.routes");
 const { registerPaymentRoutes } = require("./routes/payment.routes");
+const { registerCloudinaryRoutes } = require("./routes/cloudinary.routes");
 const { initVectorStore } = require("./services/vectorRetrieval.service");
 const { initFirebaseAdmin } = require("./config/firebaseAdmin");
 const cloudinary = require("cloudinary").v2;
-const crypto = require("crypto");
 const { initIpBlocker, isIpBlocked } = require("./utils/ipBlocker");
 const { parseClientIp } = require("./utils/deviceParser");
 const { detectReviewFraud, sanitizeIp } = require("./utils/geoSecurity");
@@ -450,46 +450,8 @@ async function run() {
       io,
     });
 
-    // ===== Cloudinary Signed Upload =====
-    // Generates a server-side signature so the client can upload directly to
-    // Cloudinary without exposing the API secret or requiring an unsigned preset.
-    //
-    // Security: JWT required — only authenticated users can get a signature.
-    // The api_key is returned (safe to expose); api_secret never leaves the server.
-    {
-      app.post("/cloudinary/sign", verifyJWT, (req, res) => {
-        const apiSecret = process.env.CLOUDINARY_API_SECRET;
-        const apiKey    = process.env.CLOUDINARY_API_KEY;
-        const cloudName = process.env.CLOUDINARY_CLOUD_NAME;
-
-        if (!apiSecret || !apiKey || !cloudName) {
-          return res.status(503).json({
-            success: false,
-            message: "Cloudinary is not configured on the server.",
-          });
-        }
-
-        const timestamp = Math.round(Date.now() / 1000);
-        const folder    = req.body?.folder || "profile_images";
-
-        // Signature = SHA-256 of "folder=<f>&timestamp=<ts><secret>"
-        // Parameters must be sorted alphabetically; exclude api_key, file, resource_type
-        const paramsToSign = `folder=${folder}&timestamp=${timestamp}`;
-        const signature = crypto
-          .createHash("sha256")
-          .update(paramsToSign + apiSecret)
-          .digest("hex");
-
-        return res.json({
-          success: true,
-          signature,
-          apiKey,
-          timestamp,
-          cloudName,
-          folder,
-        });
-      });
-    }
+    // ── Cloudinary Upload Signing Endpoints (/cloudinary/sign & /cloudinary/register-sign)
+    registerCloudinaryRoutes(app);
 
     // ===== Schedule Scheduler =====
     const activatingEmitted = new Set();
