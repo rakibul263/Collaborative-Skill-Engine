@@ -85,30 +85,13 @@ A full‑stack, AI‑powered skill‑sharing ecosystem that connects learners, m
 
 ---
 
-## 3. Screenshots
-
-<!-- Replace placeholder URLs with actual screenshots -->
-
-| Page | Preview |
-|---|---|
-| **Landing Page** | ![Landing](https://via.placeholder.com/800x450?text=Landing+Page) |
-| **Dashboard** | ![Dashboard](https://via.placeholder.com/800x450?text=Dashboard) |
-| **Studio (Creator Workspace)** | ![Studio](https://via.placeholder.com/800x450?text=Studio) |
-| **Profile** | ![Profile](https://via.placeholder.com/800x450?text=Profile) |
-| **Admin Panel** | ![Admin](https://via.placeholder.com/800x450?text=Admin+Panel) |
-| **Course Marketplace** | ![Courses](https://via.placeholder.com/800x450?text=Course+Marketplace) |
-| **AI Advisor** | ![AI Advisor](https://via.placeholder.com/800x450?text=AI+Advisor) |
-| **Messaging** | ![Messages](https://via.placeholder.com/800x450?text=Messaging) |
-| **Mobile View** | ![Mobile](https://via.placeholder.com/300x600?text=Mobile+View) |
-
----
 
 ## 4. Live Demo
 
 | Resource | URL |
 |---|---|
-| **Frontend (Production)** | [collaborative-skill-engine-client.vercel.app](https://collaborative-skill-engine-client.vercel.app) |
-| **Backend API (Production)** | [collaborative-skill-engine-server-production.up.railway.app](https://collaborative-skill-engine-server-production.up.railway.app) |
+| **Frontend (Production)** | [https://collaborativeskillengine.vercel.app](https://collaborativeskillengine.vercel.app/) |
+| **Backend API (Production)** | [https://cse-server-8wcd.onrender.com](https://cse-server-8wcd.onrender.com) |
 | **Frontend (Local)** | `http://localhost:5173` (development) |
 | **Backend API (Local)** | `http://localhost:3000` (development) |
 | **Admin Panel** | `/admin/login` after starting frontend |
