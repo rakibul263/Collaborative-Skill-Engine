@@ -1,6 +1,12 @@
 const { buildMemoryContext, saveAdvisorTurn, fetchAdvisorSessions } = require("../services/memory.service");
 const { findMentorSuggestions } = require("../services/mentorMatcher.service");
-const { generateAdvisorResponse, streamAdvisorResponse, streamInterviewTurn } = require("../services/ai.service");
+const {
+  generateAdvisorResponse,
+  streamAdvisorResponse,
+  streamInterviewTurn,
+  sanitizeAdvisorReply,
+  extractInsightsFromRaw,
+} = require("../services/ai.service");
 const { initVectorStore } = require("../services/vectorRetrieval.service");
 
 const createAiAdvisorController = (deps) => {
@@ -442,10 +448,18 @@ const createAiAdvisorController = (deps) => {
       );
 
       return res.json({
-        history: history.map((h) => ({
-          ...h,
-          _id: h._id?.toString?.() || h._id,
-        })),
+        history: history.map((h) => {
+          const recovered = extractInsightsFromRaw(h.reply || "");
+          const mergedInsights =
+            Object.keys(recovered).length > 0
+              ? { ...h, ...recovered }
+              : h;
+          return {
+            ...mergedInsights,
+            _id: h._id?.toString?.() || h._id,
+            reply: sanitizeAdvisorReply(h.reply || "", mergedInsights),
+          };
+        }),
       });
     } catch (error) {
       console.error("[AI Advisor History]", error);

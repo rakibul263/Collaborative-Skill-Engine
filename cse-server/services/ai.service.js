@@ -159,41 +159,287 @@ const buildStructuredFallback = ({
 }) => {
   const gaps = inferSkillGaps(userProfile, goal, message);
   const name = userProfile.fullName || "Engineer";
+  const topGaps = gaps.slice(0, 3);
+  const roadmapList = [
+    {
+      phase: "Phase 1: Foundations & Core Concepts",
+      focus: gaps[0]?.skill || "Core Algorithmic Foundations",
+      action: "Understand the core mental models and build a small hands-on mini-module without copying boilerplate.",
+    },
+    {
+      phase: "Phase 2: Architectural Integration & Best Practices",
+      focus: gaps[1]?.skill || "Distributed Architecture",
+      action: "Connect APIs, database schemas, and error handling cleanly with clear documentation.",
+    },
+    {
+      phase: "Phase 3: Production Engineering & Showcase",
+      focus: gaps[2]?.skill || "Production Deployment & Scaling",
+      action: `Deploy a live portfolio project targeting ${goal || "your CSE goal"} and benchmark its response latency.`,
+    },
+  ];
+
+  const gapBullets =
+    topGaps.length > 0
+      ? topGaps.map((g) => `- **${g.skill} (${g.priority}):** ${g.reason}`).join("\n")
+      : "- **Core Architecture:** Strengthen end-to-end system thinking across backend, database, and UI.";
+
+  const stepChecklist = roadmapList
+    .map((r, i) => `${i + 1}. **${r.phase} — ${r.focus}:** ${r.action}`)
+    .join("\n");
+
+  const structuredReply = [
+    `### 🎯 Career Strategy for ${name}`,
+    `For your question on **"${message}"**, the most effective path toward **${goal || "Software Engineering"}** is building deep conceptual clarity step by step rather than rushing through disconnected tutorials.`,
+    `### 🔍 Priority Focus Areas\n${gapBullets}`,
+    `### 🪜 Step-by-Step Action Plan\n${stepChecklist}`,
+    `> 💡 **Pro-Tip:** Focus on *why* each tool or architecture decision fits your problem before jumping into code.`,
+  ].join("\n\n");
 
   return {
     careerDirection: `${name}, based on your current technical baseline and CSE career focus (${goal || "Computer Science Specialization"}), prioritize mastering core architectural fundamentals and modern tooling across ${(userProfile.learnSkills || []).slice(0, 3).join(", ") || gaps.map((g) => g.skill).slice(0, 2).join(", ")}.`,
     skillGapAnalysis: gaps,
-    learningRoadmap: [
-      {
-        phase: "Phase 1: Foundations & Core Concepts",
-        focus: gaps[0]?.skill || "Core Algorithmic Foundations",
-        action: "Master theoretical principles, time/space complexity, and complete hands-on implementations.",
-      },
-      {
-        phase: "Phase 2: Architectural Integration & Best Practices",
-        focus: gaps[1]?.skill || "Distributed Architecture",
-        action: "Build end-to-end working modules, integrate automated unit/integration testing, and apply clean architecture.",
-      },
-      {
-        phase: "Phase 3: Production Engineering & Showcase",
-        focus: gaps[2]?.skill || "Production Deployment & Scaling",
-        action: `Ship a production-grade project showcasing ${goal || "CSE domain excellence"} with performance benchmarks.`,
-      },
-    ],
+    learningRoadmap: roadmapList,
     suggestedProjects: [
       `Build a high-performance system applying ${gaps[0]?.skill || "core principles"} with real-time benchmarking`,
       "Design an event-driven microservice or asynchronous pipeline featuring structured error handling and observability",
       "Author a technical deep-dive writeup detailing your architectural trade-offs, scalability bottlenecks, and solutions",
     ],
     recommendedSkills: gaps.map((g) => g.skill).slice(0, 6),
-    prioritySteps: gaps.slice(0, 3).map((g, i) => ({
+    prioritySteps: topGaps.map((g, i) => ({
       step: `Master ${g.skill}`,
       timeframe: i === 0 ? "Next 2 weeks" : i === 1 ? "Weeks 3-5" : "Month 2",
       why: g.reason,
     })),
     mentorSuggestions,
-    reply: `Hello ${name}! For "${message}", the key to advancing in this CSE domain is mastering ${gaps[0]?.skill || "the core missing competencies"}. Focus on structural understanding rather than surface-level tutorials. Review your tailored roadmap below to systematically bridge your skill gaps.`,
+    reply: structuredReply,
     retrievedSources: ragChunks.map((c) => c.source),
+  };
+};
+
+const MARKER_TAGS = ["[reply]", "[/reply]", "[insights]", "[/insights]"];
+
+const isPartialMarkerTail = (tail = "") => {
+  if (!tail || tail.length > 12) return false;
+  const lower = tail.toLowerCase();
+  return MARKER_TAGS.some((tag) => tag.startsWith(lower));
+};
+
+const stripBoundaryMarkers = (text = "") =>
+  String(text || "")
+    .replace(/```(?:json|markdown)?\s*\[(?:\/)?(?:REPLY|INSIGHTS)\]/gi, "")
+    .replace(/\[(?:\/)?(?:REPLY|INSIGHTS)\]/gi, "");
+
+const extractInsightsFromRaw = (rawText = "") => {
+  const str = String(rawText || "");
+  if (!str.trim()) return {};
+
+  const insightsBlockMatch = str.match(/\[INSIGHTS\]([\s\S]*?)(?:\[\/INSIGHTS\]|$)/i);
+  if (insightsBlockMatch?.[1]) {
+    try {
+      return parseJsonFromModel(insightsBlockMatch[1]);
+    } catch {
+      // continue to fallback JSON scan
+    }
+  }
+
+  const jsonKeyMatch = str.match(/\{\s*"careerDirection"\s*:[\s\S]*\}/);
+  if (jsonKeyMatch?.[0]) {
+    try {
+      return parseJsonFromModel(jsonKeyMatch[0]);
+    } catch {
+      // ignore invalid partial json
+    }
+  }
+
+  try {
+    return parseJsonFromModel(str);
+  } catch {
+    return {};
+  }
+};
+
+const formatInsightsAsMarkdown = (insights = {}) => {
+  const sections = [];
+  if (insights.careerDirection) {
+    sections.push(`### 🎯 Career Strategy\n${insights.careerDirection}`);
+  }
+  if (Array.isArray(insights.skillGapAnalysis) && insights.skillGapAnalysis.length > 0) {
+    const gapLines = insights.skillGapAnalysis
+      .slice(0, 5)
+      .map(
+        (g) =>
+          `- **${g.skill}** (${String(g.priority || "high").toUpperCase()} priority): ${g.reason || g.whyImportant || ""}`
+      )
+      .join("\n");
+    sections.push(`### 🔍 Key Skill Gaps to Focus On\n${gapLines}`);
+  }
+  if (Array.isArray(insights.learningRoadmap) && insights.learningRoadmap.length > 0) {
+    const roadmapLines = insights.learningRoadmap
+      .map(
+        (step, idx) =>
+          `${idx + 1}. **${step.phase || `Step ${idx + 1}`}${step.focus ? ` — ${step.focus}` : ""}:** ${step.action || step.whyNow || ""}`
+      )
+      .join("\n");
+    sections.push(`### 🪜 Step-by-Step Roadmap\n${roadmapLines}`);
+  }
+  if (Array.isArray(insights.prioritySteps) && insights.prioritySteps.length > 0) {
+    const stepLines = insights.prioritySteps
+      .map(
+        (p) =>
+          `- [ ] **${p.step}**${p.timeframe ? ` *(${p.timeframe})*` : ""}: ${p.why || ""}`
+      )
+      .join("\n");
+    sections.push(`### 🚀 Immediate Action Plan\n${stepLines}`);
+  }
+  if (Array.isArray(insights.suggestedProjects) && insights.suggestedProjects.length > 0) {
+    const projLines = insights.suggestedProjects
+      .slice(0, 3)
+      .map((proj, idx) => `${idx + 1}. ${typeof proj === "object" ? proj.suggestion || proj.area || "" : proj}`)
+      .filter(Boolean)
+      .join("\n");
+    if (projLines) {
+      sections.push(`### 💡 Recommended Practice Projects\n${projLines}`);
+    }
+  }
+  return sections.join("\n\n").trim();
+};
+
+const sanitizeAdvisorReply = (rawReply = "", fallbackInsights = null) => {
+  let cleaned = String(rawReply || "");
+
+  // Remove fences directly wrapping markers or insights JSON
+  cleaned = cleaned.replace(/```(?:json|markdown)?\s*(?=\[\/?(?:REPLY|INSIGHTS)\])/gi, "");
+  // Remove any [INSIGHTS]...[/INSIGHTS] section completely
+  cleaned = cleaned.replace(/\[INSIGHTS\][\s\S]*?(?:\[\/INSIGHTS\]|$)/gi, "");
+  // Remove leading/trailing [REPLY] and [/REPLY] markers (including fenced wrappers)
+  cleaned = stripBoundaryMarkers(cleaned);
+  // Strip any leaked raw careerDirection JSON object or fenced JSON block
+  cleaned = cleaned.replace(/```(?:json)?\s*\{\s*"careerDirection"[\s\S]*?(?:```|$)/gi, "");
+  cleaned = cleaned.replace(/\{\s*"careerDirection"\s*:[\s\S]*$/g, "");
+  // Clean up dangling trailing fence left before stripped block
+  cleaned = cleaned.replace(/\n```(?:json)?\s*$/gi, "");
+  cleaned = cleaned.trim();
+
+  if (!cleaned && fallbackInsights && Object.keys(fallbackInsights).length > 0) {
+    cleaned = formatInsightsAsMarkdown(fallbackInsights);
+  }
+
+  return cleaned;
+};
+
+const isCodeOrDebugRequest = (message = "") => {
+  const text = String(message || "").toLowerCase();
+  if (!text.trim()) return false;
+  if (text.includes("```")) return true;
+  return /\b(debug|fix (?:this |my )?code|write (?:a |the |some )?code|code example|code snippet|sample code|implement(?:ation)? in|program in|syntax|stack ?trace|compile error|runtime error|segfault|leet ?code solution|coding solution|runnable code)\b/i.test(
+    text
+  );
+};
+
+/**
+ * Stateful lookahead stream parser for [REPLY] ... [/REPLY] [INSIGHTS] ... [/INSIGHTS].
+ * Prevents split marker chunks (e.g. "[", "/REPLY]", "[INSIGHTS]") or missing [REPLY] tags
+ * from ever leaking JSON or markers into the streamed chat reply.
+ */
+const createAdvisorStreamParser = (onReplyToken) => {
+  let rawAll = "";
+  let pending = "";
+  let started = false;
+  let inInsights = false;
+  let replyBuf = "";
+  let insightsBuf = "";
+
+  const emitSafe = (chunkText) => {
+    if (!chunkText) return;
+    replyBuf += chunkText;
+    onReplyToken?.(chunkText);
+  };
+
+  const drainPending = (isEnd = false) => {
+    if (inInsights) {
+      if (pending) {
+        insightsBuf += pending;
+        pending = "";
+      }
+      return;
+    }
+
+    // Strip leading [REPLY] or stray whitespace before [REPLY]
+    if (!started) {
+      const trimmedStart = pending.trimStart();
+      if (/^\[REPLY\]/i.test(trimmedStart)) {
+        pending = trimmedStart.replace(/^\[REPLY\]\s*/i, "");
+        started = true;
+      } else if (!isEnd && trimmedStart.length < 9 && isPartialMarkerTail(trimmedStart)) {
+        return;
+      } else if (trimmedStart.length > 0) {
+        started = true;
+      }
+    }
+
+    // Remove accidental inline [REPLY] markers if re-emitted
+    pending = pending.replace(/\[REPLY\]/gi, "");
+
+    const endOrInsightsMatch = pending.match(/\[\/REPLY\]|\[INSIGHTS\]/i);
+    if (endOrInsightsMatch) {
+      const idx = endOrInsightsMatch.index;
+      const before = pending.slice(0, idx).replace(/\s+$/g, (ws) => (ws.includes("\n") ? "\n" : ""));
+      if (before) emitSafe(before);
+
+      const afterTag = pending
+        .slice(idx + endOrInsightsMatch[0].length)
+        .replace(/^\s*\[INSIGHTS\]/i, "");
+      insightsBuf += afterTag;
+      pending = "";
+      inInsights = true;
+      return;
+    }
+
+    if (isEnd) {
+      const tail = stripBoundaryMarkers(pending);
+      if (tail) emitSafe(tail);
+      pending = "";
+      return;
+    }
+
+    const lastBracket = pending.lastIndexOf("[");
+    if (lastBracket !== -1) {
+      const tail = pending.slice(lastBracket);
+      if (isPartialMarkerTail(tail)) {
+        const safePrefix = pending.slice(0, lastBracket);
+        if (safePrefix) emitSafe(safePrefix);
+        pending = tail;
+        return;
+      }
+    }
+
+    emitSafe(pending);
+    pending = "";
+  };
+
+  return {
+    push: (chunk) => {
+      if (!chunk) return;
+      rawAll += chunk;
+      if (inInsights) {
+        insightsBuf += chunk;
+        return;
+      }
+      pending += chunk;
+      drainPending(false);
+    },
+    finalize: () => {
+      drainPending(true);
+      const parsedInsights = extractInsightsFromRaw(insightsBuf || rawAll);
+      const cleanReply = sanitizeAdvisorReply(replyBuf, parsedInsights);
+      return {
+        rawAll,
+        reply: cleanReply,
+        rawReply: replyBuf,
+        insightsRaw: insightsBuf,
+        insights: parsedInsights,
+      };
+    },
   };
 };
 
@@ -320,6 +566,8 @@ const generateAdvisorResponse = async ({
     .map((c, i) => `[Doc ${i + 1}: ${c.source} | Category: ${c.category || "General"}]\n${c.content.slice(0, 1000)}`)
     .join("\n\n");
 
+  const wantsCode = isCodeOrDebugRequest(message);
+
   const systemPrompt = `You are the Principal AI Computer Science & Engineering (CSE) Advisor & Technical Mentor inside the "Collaborative Skill Engine" platform.
 You possess authoritative mastery across ALL academic and industry domains of Computer Science & Engineering, including:
 1. Software Engineering, Clean Architecture, Design Patterns (GoF), SOLID principles, Microservices, and Distributed Systems.
@@ -334,28 +582,20 @@ You possess authoritative mastery across ALL academic and industry domains of Co
 10. Blockchain & Web3 (Solidity, EVM, Smart Contracts Security, DeFi).
 
 STRICT OPERATIONAL RULES:
-- Provide rigorous, technically immaculate, and actionable advice. Never give superficial or generic statements.
-- Address complex engineering concepts with clear intuition, concrete tools, and architectural guidance.
-- Natural Language Adaptation: If the user communicates in Bengali (বাংলা), formulate your conversational "reply" in natural, professional, polished Bengali while preserving standard English technical terms (e.g., "Dynamic Programming", "Dijkstra's Algorithm", "Cache Invalidation", "B-Tree Indexing", "Deadlock Prevention", "Microservices"). If the user asks in English, reply in English.
-- Personalization: Always reference the user's name, profile skills, proficiency level, education, and stated goals.
-- Code & Debugging Sandbox: When providing algorithms, data structures, or code solutions, always provide complete, runnable code inside standard Markdown code fences (e.g. \`\`\`python, \`\`\`cpp, or \`\`\`javascript) so the student can immediately test it via the in-chat live runner. When the student asks for debugging or reports an error/crash:
-  1. Pinpoint the exact faulty line number and reason for the crash or logic flaw.
-  2. Explain the root cause clearly in accessible language.
-  3. Provide the complete corrected code inside a Markdown code block ready for live 1-click execution.
+- Provide clear, structured, actionable, and accurate mentorship tailored to the user's name, verified skills, proficiency level, education, and target goal.
+- Natural Language Adaptation: If the user communicates in Bengali (বাংলা), formulate your conversational "reply" in natural, polished Bengali while preserving standard English technical terms (e.g., "Dynamic Programming", "Cache Invalidation", "B-Tree Indexing", "Microservices"). If the user asks in English, reply in English.
+${wantsCode
+  ? `- Code & Debugging Request Detected: First explain the root cause or approach step-by-step in clear human language, then provide ONE clean, commented, runnable code snippet inside standard Markdown fences (e.g. \`\`\`python, \`\`\`cpp, or \`\`\`javascript).`
+  : `- Explanation & Step-by-Step Focus (NO UNREQUESTED CODE): The user did NOT ask for code. DO NOT include programming code blocks (\`\`\`), syntax dumps, or raw JSON inside the "reply" field. Focus entirely on clear intuition, practical explanation, trade-offs, and concrete step-by-step action guidance.`}
 
-VISUAL & AESTHETIC PRESENTATION RULES (HIGH PRIORITY):
-- Never output an unbroken wall of plain text paragraphs. Structure your conversational "reply" with beautiful, eye-catching Markdown:
-  1. Header / Intuition Summary: Start with a crisp headline like \`### 🎯 Strategy Overview\` or \`### 🧠 Core Intuition\`.
-  2. Structured Breakdown: Use bullet points with bold lead-ins (e.g. \`• **Mechanism:** ...\`).
-  3. Comparison Tables: When comparing concepts, patterns, or tools (e.g. SQL vs NoSQL, Mutex vs Semaphore), ALWAYS format as a neat Markdown table:
-     | Criterion | Approach A | Approach B | Industry Recommendation |
-     |---|---|---|---|
-  4. Code Snippets: Include clean, commented code inside \`\`\`python, \`\`\`cpp, or \`\`\`javascript blocks with 1-click execution.
-  5. Callout Blocks:
-     Use \`> 💡 **Engineering Pro-Tip:** ...\` for high-value architectural optimizations.
-     Use \`> ⚠️ **Common Trap:** ...\` for subtle gotchas, memory leaks, or edge cases.
-  6. Actionable Checklist: Conclude with a 2-3 step checklist using \`- [ ] Step 1: ...\`.
-- Emphasize keywords with inline code \`like_this\` and bolding **like this**.
+VISUAL & AESTHETIC PRESENTATION RULES FOR THE "reply" FIELD:
+- Format the "reply" string with crisp, clean Markdown so it reads effortlessly:
+  1. Start with a welcoming headline like \`### 🎯 Clear Overview\` or \`### 🧠 Core Concept\`.
+  2. Break concepts into short bullet points with bold lead-ins (\`- **Why it matters:** ...\`).
+  3. Present a clear **Step-by-Step Plan** using numbered steps (\`1. **Step 1 — ...:** ...\`, \`2. **Step 2 — ...:** ...\`).
+  4. Use Markdown comparison tables when comparing tools, paths, or trade-offs.
+  5. Use \`> 💡 **Pro-Tip:** ...\` and \`> ⚠️ **Watch Out:** ...\` callout boxes for practical guidance.
+  6. Never include \`[REPLY]\`, \`[/REPLY]\`, \`[INSIGHTS]\`, \`[/INSIGHTS]\`, or raw JSON objects inside the "reply" text.
 
 - Output ONLY valid JSON strictly adhering to the schema below without any Markdown fences or extra commentary outside the JSON:
 {
@@ -423,6 +663,7 @@ ${ragContext || "No domain knowledge retrieved."}`;
 
     return {
       ...parsed,
+      reply: sanitizeAdvisorReply(parsed.reply || "", parsed),
       mentorSuggestions:
         parsed.mentorSuggestions?.length > 0
           ? parsed.mentorSuggestions
@@ -469,24 +710,30 @@ const streamAdvisorResponse = async ({
     .map((c) => `--- SOURCE: ${c.source} ---\n${c.text}`)
     .join("\n\n");
 
-  const prompt = `You are the Principal AI Computer Science & Engineering (CSE) Advisor & Technical Mentor inside the "Collaborative Skill Engine" platform.
-Format your output strictly into two sections:
-[REPLY]
-(Provide a direct, deeply technical, and conversational answer in Markdown. If the user writes in Bengali, reply in natural, polished Bengali while preserving all standard English technical terminology.)
+  const wantsCode = isCodeOrDebugRequest(message);
 
-VISUAL & AESTHETIC PRESENTATION RULES (CRITICAL):
-- Never output an unbroken wall of plain text paragraphs. Make the response look exceptionally clean, modern, and beautifully structured:
-  1. Header / Intuition Summary: Start with a crisp headline like \`### 🎯 Strategy Overview\` or \`### 🧠 Core Intuition\`.
-  2. Structured Breakdown: Use bullet points with bold lead-ins (e.g. \`• **Mechanism:** ...\`).
-  3. Comparison Tables: When comparing concepts, patterns, or tools (e.g. SQL vs NoSQL, Mutex vs Semaphore), ALWAYS format as a neat Markdown table:
-     | Criterion | Approach A | Approach B | Industry Verdict |
-     |---|---|---|---|
-  4. Code Snippets: When code is helpful or requested, provide clean, runnable, commented code inside \`\`\`python, \`\`\`cpp, or \`\`\`javascript blocks ready for live 1-click execution.
-  5. Callout Blocks:
-     Use \`> 💡 **Engineering Pro-Tip:** ...\` for architectural optimizations.
-     Use \`> ⚠️ **Common Trap:** ...\` for subtle gotchas, memory leaks, or edge cases.
-  6. Actionable Checklist: Conclude with a 2-3 step checklist using \`- [ ] Step 1: ...\`.
-- Emphasize keywords with inline code \`like_this\` and bolding **like this**.
+  const prompt = `You are the Principal AI Computer Science & Engineering (CSE) Advisor & Technical Mentor inside the "Collaborative Skill Engine" platform.
+
+STRICT FORMAT CONTRACT:
+1. Begin IMMEDIATELY with [REPLY] on its own line.
+2. Write ONLY clean, human-readable Markdown inside [REPLY] ... [/REPLY]. NEVER write JSON objects, insight keys (like "careerDirection"), or tags inside your reply.
+3. End your conversational answer with [/REPLY] on its own line, and THEN write [INSIGHTS] followed by valid JSON and [/INSIGHTS].
+
+CONTENT & STYLE RULES FOR [REPLY]:
+- If the user writes in Bengali (বাংলা), write in natural, polished Bengali while keeping standard English technical terms. If in English, reply in English.
+${wantsCode
+  ? `- Code / Debugging Request: First explain the reasoning or root cause clearly step-by-step, then provide ONE clean, commented, runnable code snippet inside a Markdown fence (e.g. \`\`\`python, \`\`\`javascript, or \`\`\`cpp).`
+  : `- Explanation & Steps Only (NO CODE BLOCKS): Do NOT output code snippets, code fences (\`\`\`), or raw JSON inside [REPLY]. Give clear conceptual explanations, practical rationale, and concrete step-by-step action guidance.`}
+- Make the response visually clean and scannable:
+  1. Start with a crisp header like \`### 🎯 Overview\` or \`### 🧠 Core Explanation\`.
+  2. Use concise bullets with **bold lead-ins** (e.g. \`- **Why it matters:** ...\`).
+  3. Present actionable guidance as clear numbered steps (\`1. **Step 1 — ...:** ...\`, \`2. **Step 2 — ...:** ...\`).
+  4. Use a Markdown table when comparing options/technologies.
+  5. Add a helpful callout using \`> 💡 **Pro-Tip:** ...\` or \`> ⚠️ **Watch Out:** ...\` when useful, and close with a short 2–3 item checklist (\`- [ ] ...\`).
+
+TEMPLATE TO FOLLOW EXACTLY:
+[REPLY]
+(Your clean Markdown explanation and step-by-step guide here)
 [/REPLY]
 [INSIGHTS]
 {
@@ -518,46 +765,9 @@ ${ragContext || "No domain knowledge retrieved."}
 USER MESSAGE:
 "${message}"`;
 
-  let inReply = false;
-  let inInsights = false;
-  let fullReply = "";
-  let insightsRaw = "";
   let streamSuccess = false;
   let streamMode = "gemini-stream+rag";
-
-  const processStreamToken = (text) => {
-    if (!text) return;
-    let cur = text;
-    if (!inReply && !inInsights && cur.includes("[REPLY]")) {
-      const parts = cur.split("[REPLY]");
-      cur = parts[1] || "";
-      inReply = true;
-    }
-
-    if (inReply) {
-      if (cur.includes("[/REPLY]")) {
-        const parts = cur.split("[/REPLY]");
-        const token = parts[0];
-        if (token) {
-          fullReply += token;
-          onToken?.(token);
-        }
-        inReply = false;
-        inInsights = true;
-        if (parts[1] && parts[1].includes("[INSIGHTS]")) {
-          insightsRaw += parts[1].split("[INSIGHTS]")[1] || "";
-        }
-      } else {
-        fullReply += cur;
-        onToken?.(cur);
-      }
-    } else if (inInsights) {
-      insightsRaw += cur;
-    } else {
-      fullReply += cur;
-      onToken?.(cur);
-    }
-  };
+  let parser = createAdvisorStreamParser(onToken);
 
   if (process.env.GOOGLE_API_KEY) {
     try {
@@ -570,6 +780,7 @@ USER MESSAGE:
         : [baseCfg];
 
       for (const cfg of cfgAttempts) {
+        parser = createAdvisorStreamParser(onToken);
         try {
           const geminiModel = genAI.getGenerativeModel({ model: modelName, generationConfig: cfg });
           const responseStream = await raceTimeout(
@@ -578,14 +789,15 @@ USER MESSAGE:
             "Gemini stream start"
           );
           for await (const chunk of responseStream.stream) {
-            processStreamToken(chunk.text());
+            parser.push(chunk.text());
           }
-          if (fullReply.trim()) {
+          const checked = parser.finalize();
+          if (checked.reply.trim() || Object.keys(checked.insights).length > 0) {
             streamSuccess = true;
             break;
           }
         } catch (innerErr) {
-          if (!fullReply && String(innerErr?.message || "").toLowerCase().includes("thinking")) {
+          if (!parser.finalize().rawReply && String(innerErr?.message || "").toLowerCase().includes("thinking")) {
             continue;
           }
           throw innerErr;
@@ -597,12 +809,9 @@ USER MESSAGE:
   }
 
   // Ultra-fast Groq streaming fallback (~300ms TTFT) if Gemini fails, throttles, or times out
-  if ((!streamSuccess || !fullReply) && process.env.GROQ_API_KEY) {
+  if (!streamSuccess && process.env.GROQ_API_KEY) {
     try {
-      inReply = false;
-      inInsights = false;
-      fullReply = "";
-      insightsRaw = "";
+      parser = createAdvisorStreamParser(onToken);
       const groqModel = new ChatGroq({
         model: process.env.GROQ_MODEL || "llama-3.1-8b-instant",
         temperature: 0.25,
@@ -611,9 +820,10 @@ USER MESSAGE:
       const stream = await groqModel.stream([{ role: "user", content: prompt }]);
       for await (const chunk of stream) {
         const text = typeof chunk?.content === "string" ? chunk.content : "";
-        processStreamToken(text);
+        parser.push(text);
       }
-      if (fullReply.trim()) {
+      const checked = parser.finalize();
+      if (checked.reply.trim() || Object.keys(checked.insights).length > 0) {
         streamSuccess = true;
         streamMode = "groq-stream+rag";
       }
@@ -622,17 +832,19 @@ USER MESSAGE:
     }
   }
 
-  let parsedInsights = {};
-  if (insightsRaw) {
-    try {
-      const cleaned = insightsRaw.replace("[/INSIGHTS]", "").trim();
-      parsedInsights = parseJsonFromModel(cleaned);
-    } catch {
-      parsedInsights = {};
+  const parsedStream = streamSuccess ? parser.finalize() : { reply: "", insights: {} };
+  const parsedInsights = parsedStream.insights || {};
+  let fullReply = parsedStream.reply || "";
+
+  // If LLM emitted only [INSIGHTS] without prose before [/REPLY], synthesize formatted reply from insights
+  if (streamSuccess && !fullReply.trim() && Object.keys(parsedInsights).length > 0) {
+    fullReply = formatInsightsAsMarkdown(parsedInsights);
+    for (const w of fullReply.split(" ")) {
+      onToken?.(w + " ");
     }
   }
 
-  if (!streamSuccess || !fullReply) {
+  if (!streamSuccess || !fullReply.trim()) {
     const fallback = buildStructuredFallback({
       userProfile,
       goal,
@@ -825,4 +1037,9 @@ module.exports = {
   streamInterviewTurn,
   inferSkillGaps,
   GOAL_SKILL_MAP,
+  createAdvisorStreamParser,
+  sanitizeAdvisorReply,
+  extractInsightsFromRaw,
+  formatInsightsAsMarkdown,
+  isCodeOrDebugRequest,
 };
