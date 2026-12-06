@@ -20,28 +20,60 @@ const getTextFromChildren = (node) => {
   return "";
 };
 
+const INTERACTIVE_CODE_LANGS = new Set([
+  "python",
+  "py",
+  "python3",
+  "javascript",
+  "js",
+  "typescript",
+  "ts",
+  "cpp",
+  "c++",
+  "c",
+  "java",
+  "go",
+  "rust",
+  "sql",
+  "bash",
+  "sh",
+  "html",
+  "css",
+  "jsx",
+  "tsx",
+]);
+
 export const MarkdownContent = ({ content = "", onDebugWithAi }) => {
   return (
     <div className="prose prose-invert prose-sm max-w-none font-sans
       [&>p:first-child]:mt-0 [&>p:last-child]:mb-0
-      [&_p]:text-slate-200 [&_p]:leading-[1.75] [&_p]:text-[13.5px] sm:[&_p]:text-[14px] [&_p]:my-2.5
-      [&_ul]:pl-5 [&_ol]:pl-5 [&_li::marker]:text-indigo-400 [&_li]:leading-relaxed
+      [&_p]:text-slate-200 [&_p]:leading-[1.8] [&_p]:text-[13.5px] sm:[&_p]:text-[14.5px] [&_p]:my-2.5
+      [&_ul]:pl-5 [&_ol]:pl-5 [&_ol]:space-y-2 [&_ul]:space-y-1.5 [&_li::marker]:text-indigo-400 [&_ol>li::marker]:font-bold [&_li]:leading-relaxed
       [&_a]:text-indigo-400 [&_a]:underline [&_a]:underline-offset-2 hover:[&_a]:text-indigo-300">
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{
-          /* 1. Interactive Code Blocks & Inline Code */
+          /* 1. Interactive Code Blocks & Clean Structured Notes */
           code({ node, inline, className, children, ...props }) {
-            const match = /language-(\w+)/.exec(className || "");
+            const match = /language-([a-zA-Z0-9+#-]+)/.exec(className || "");
+            const lang = (match?.[1] || "").toLowerCase();
             const rawCode = String(children).replace(/\n$/, "");
 
-            if (!inline && (match || rawCode.includes("\n"))) {
+            if (!inline && lang && INTERACTIVE_CODE_LANGS.has(lang)) {
               return (
                 <CodePlaygroundBlock
-                  language={match ? match[1] : ""}
+                  language={lang}
                   initialCode={rawCode}
                   onDebugWithAi={onDebugWithAi}
                 />
+              );
+            }
+
+            if (!inline && rawCode.includes("\n")) {
+              return (
+                <pre className="my-3 overflow-x-auto rounded-xl border border-slate-800 bg-slate-950/80 px-4 py-3 text-xs font-sans leading-relaxed text-slate-200 whitespace-pre-wrap shadow-inner">
+                  {rawCode}
+                </pre>
               );
             }
 
@@ -202,7 +234,7 @@ export const MarkdownContent = ({ content = "", onDebugWithAi }) => {
               );
             }
             return (
-              <li className="my-1.5 text-xs sm:text-[13.5px] text-slate-200 leading-relaxed marker:text-indigo-400">
+              <li className="my-1.5 text-xs sm:text-[13.5px] text-slate-200 leading-[1.75] marker:text-indigo-400">
                 {children}
               </li>
             );

@@ -38,6 +38,7 @@ import CareerStudioView from "./components/CareerStudioView";
 import MockInterviewView from "./components/MockInterviewView";
 import CareerReportModal from "./components/CareerReportModal";
 import { generateCareerIntelligence } from "@/lib/careerIntelligence";
+import { cleanAdvisorDisplayReply } from "@/lib/advisorFormat";
 import { showConfirm } from "@/components/ui/confirm-dialog";
 import { toast } from "@/components/ui/toast-system";
 
@@ -62,8 +63,12 @@ const AiAdvisor = () => {
       ? cachedHistory.map((s) => ({
           _id: s._id,
           userMessage: s.userMessage,
-          reply: s.reply,
+          reply: cleanAdvisorDisplayReply(s.reply, s),
           careerDirection: s.careerDirection,
+          skillGapAnalysis: s.skillGapAnalysis,
+          learningRoadmap: s.learningRoadmap,
+          suggestedProjects: s.suggestedProjects,
+          prioritySteps: s.prioritySteps,
           goal: s.goal,
           createdAt: s.createdAt,
         }))
@@ -125,8 +130,12 @@ const AiAdvisor = () => {
         sessions.map((s) => ({
           _id: s._id,
           userMessage: s.userMessage,
-          reply: s.reply,
+          reply: cleanAdvisorDisplayReply(s.reply, s),
           careerDirection: s.careerDirection,
+          skillGapAnalysis: s.skillGapAnalysis,
+          learningRoadmap: s.learningRoadmap,
+          suggestedProjects: s.suggestedProjects,
+          prioritySteps: s.prioritySteps,
           goal: s.goal,
           createdAt: s.createdAt,
         }))
@@ -204,8 +213,12 @@ const AiAdvisor = () => {
                 ? {
                     _id: finalPayload.sessionId || turn._id,
                     userMessage: trimmed,
-                    reply: finalPayload.reply || turn.reply,
+                    reply: cleanAdvisorDisplayReply(finalPayload.reply || turn.reply, finalPayload),
                     careerDirection: finalPayload.careerDirection,
+                    skillGapAnalysis: finalPayload.skillGapAnalysis,
+                    learningRoadmap: finalPayload.learningRoadmap,
+                    suggestedProjects: finalPayload.suggestedProjects,
+                    prioritySteps: finalPayload.prioritySteps,
                     goal,
                     streaming: false,
                     pending: false,
@@ -227,8 +240,12 @@ const AiAdvisor = () => {
               ? {
                   _id: data.sessionId,
                   userMessage: trimmed,
-                  reply: data.reply,
+                  reply: cleanAdvisorDisplayReply(data.reply, data),
                   careerDirection: data.careerDirection,
+                  skillGapAnalysis: data.skillGapAnalysis,
+                  learningRoadmap: data.learningRoadmap,
+                  suggestedProjects: data.suggestedProjects,
+                  prioritySteps: data.prioritySteps,
                   goal,
                   streaming: false,
                   pending: false,

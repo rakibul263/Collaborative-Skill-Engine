@@ -20,6 +20,7 @@ import aiLogo from "@/assets/ai_advisor_logo.png";
 import { LoadingSpinner, ButtonSpinner } from "@/components/shared/loading/LoadingSpinner";
 import CodePlaygroundBlock from "./CodePlaygroundBlock";
 import MarkdownContent from "./MarkdownContent";
+import { cleanAdvisorDisplayReply } from "@/lib/advisorFormat";
 
 const formatTime = (dateStr) => {
   if (!dateStr) return "";
@@ -104,15 +105,16 @@ const STARTER_CARDS = [
 ];
 
 const QUICK_CHIPS = [
-  "🐞 Debug My Code",
   "What should I learn next?",
   "Audit my skill gaps",
+  "Step-by-step career plan",
   "DSA & LeetCode Roadmap",
   "Full-Stack Microservices",
   "AI & Deep Learning Roadmap",
   "Cybersecurity & Ethical Hacking",
   "System Design & Cloud Scaling",
   "Tech Interview Prep",
+  "🐞 Debug My Code",
 ];
 
 const AdvisorChat = ({
@@ -330,7 +332,7 @@ const AdvisorChat = ({
                           </div>
 
                           <MarkdownContent
-                            content={turn.reply || ""}
+                            content={cleanAdvisorDisplayReply(turn.reply || "", turn)}
                             onDebugWithAi={(prompt) => {
                               onMessageChange(prompt);
                               setTimeout(() => onSubmit(prompt), 60);
@@ -347,10 +349,10 @@ const AdvisorChat = ({
                           {!turn.streaming && !turn.pending && turn.reply && (
                             <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                               {[
-                                { label: "Give Code Example", prompt: "Can you provide a complete, runnable code example with edge-case handling for this?" },
-                                { label: "Explain Simpler (ELI5)", prompt: "Can you explain this concept more simply with real-world analogies?" },
-                                { label: "Edge Cases & Gotchas", prompt: "What are the common edge cases, production gotchas, and performance pitfalls?" },
-                                { label: "Interview Question", prompt: "How would a top tech interviewer test this concept in a coding or system design round?" },
+                                { label: "Step-by-Step Plan", prompt: "Break this down into a clear, actionable step-by-step plan without code." },
+                                { label: "Explain Simpler", prompt: "Explain this concept more simply with real-world analogies and no code." },
+                                { label: "Trade-offs & Tips", prompt: "What are the key trade-offs, common mistakes, and practical best practices here?" },
+                                { label: "Code Example", prompt: "Can you provide a clean, runnable code example with edge-case handling for this?" },
                               ].map((action, i) => (
                                 <button
                                   key={i}
@@ -373,7 +375,9 @@ const AdvisorChat = ({
                               <Sparkles size={11} className="text-indigo-400" />
                               {turn.streaming ? "Streaming live response..." : "SkillEngine Strategic Output"}
                             </span>
-                            {!turn.streaming && <CopyButton text={turn.reply} />}
+                            {!turn.streaming && (
+                              <CopyButton text={cleanAdvisorDisplayReply(turn.reply || "", turn)} />
+                            )}
                           </div>
                         </div>
                       </div>
