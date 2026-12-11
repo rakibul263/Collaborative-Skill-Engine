@@ -143,11 +143,58 @@ const findMentorSuggestions = async ({
   const merged = [];
   const seen = new Set();
 
+  const computeFitPercentage = ({ hybridMetrics, profileMatch, mentor, rankIndex }) => {
+    const dense = Number(hybridMetrics?.denseScore || 0);
+    const bm25 = Number(hybridMetrics?.bm25Score || 0);
+    const hybrid = Number(hybridMetrics?.hybridScore || 0);
+    const isGenericFallback = String(hybridMetrics?.matchReason || "").startsWith(
+      "Top-rated active community"
+    );
+    const matchedTokenCount =
+      !isGenericFallback && Array.isArray(hybridMetrics?.matchedTokens)
+        ? hybridMetrics.matchedTokens.length
+        : 0;
+    const profileLearnCount = learnSkills.length;
+    const profileHitCount = Number(profileMatch?.matchCount || 0);
+    const skillBreadth = Array.isArray(mentor.teachSkills) ? mentor.teachSkills.length : 0;
+    const lvl = String(mentor.teachLevel || "").toLowerCase();
+    const levelBonus =
+      lvl.includes("lead") || lvl.includes("senior") || lvl.includes("expert") ? 4 : 2;
+
+    // Case A: Direct learnSkills or query technology overlap
+    if (profileHitCount > 0 || matchedTokenCount > 0 || (!isGenericFallback && bm25 >= 25)) {
+      const profileRatio =
+        profileLearnCount > 0 ? Math.round((profileHitCount / profileLearnCount) * 100) : 0;
+      const tokenScore = Math.min(96, 68 + matchedTokenCount * 8 + Math.round(bm25 * 0.18));
+      const weighted = Math.round(
+        Math.max(profileRatio, tokenScore) * 0.65 +
+          Math.max(hybrid, dense) * 0.35 +
+          Math.min(5, skillBreadth) +
+          levelBonus -
+          rankIndex * 3
+      );
+      return Math.max(70, Math.min(98, weighted));
+    }
+
+    // Case B: Conceptual / general community mentor match (still differentiated by semantic score, breadth & rank)
+    const semanticBase = Math.round(
+      52 + dense * 0.14 + hybrid * 0.1 + Math.min(6, skillBreadth) + levelBonus - rankIndex * 4
+    );
+    return Math.max(55, Math.min(86, semanticBase));
+  };
+
   for (const hm of hybridMatches) {
     const key = String(hm.email || hm._id || "").toLowerCase();
     if (!key || seen.has(key)) continue;
     seen.add(key);
     const pm = profileMatches.find((p) => String(p.email || "").toLowerCase() === key);
+    const rankIndex = merged.length;
+    const fitPercentage = computeFitPercentage({
+      hybridMetrics: hm.hybridMetrics,
+      profileMatch: pm,
+      mentor: hm,
+      rankIndex,
+    });
     merged.push({
       _id: hm._id,
       fullName: hm.fullName,
@@ -155,11 +202,7 @@ const findMentorSuggestions = async ({
       profileImage: hm.profileImage,
       teachLevel: hm.teachLevel,
       teachSkills: hm.teachSkills,
-      matchPercentage: Math.max(
-        hm.hybridMetrics?.hybridScore || 0,
-        pm?.matchPercentage || 0,
-        65
-      ),
+      matchPercentage: fitPercentage,
       matchedSkills: pm?.matchedSkills || [],
       reason: hm.hybridMetrics?.matchedTokens?.length
         ? `${hm.hybridMetrics.matchReason} (${hm.hybridMetrics.matchedTokens.slice(0, 3).join(", ")})`
@@ -171,10 +214,21 @@ const findMentorSuggestions = async ({
     const key = String(pm.email || pm._id || "").toLowerCase();
     if (!key || seen.has(key)) continue;
     seen.add(key);
-    merged.push(pm);
+    const rankIndex = merged.length;
+    merged.push({
+      ...pm,
+      matchPercentage: computeFitPercentage({
+        hybridMetrics: null,
+        profileMatch: pm,
+        mentor: pm,
+        rankIndex,
+      }),
+    });
   }
 
-  return merged.slice(0, limit);
+  return merged
+    .sort((a, b) => (b.matchPercentage || 0) - (a.matchPercentage || 0))
+    .slice(0, limit);
 };
 
 module.exports = { findMentorSuggestions };

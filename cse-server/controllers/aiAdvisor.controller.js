@@ -124,7 +124,7 @@ const createAiAdvisorController = (deps) => {
             email: matched?.email || m.email,
             profileImage: matched?.profileImage || m.profileImage || null,
             teachSkills: matched?.teachSkills || m.teachSkills || [],
-            matchPercentage: m.matchPercentage || matched?.matchPercentage || 92,
+            matchPercentage: matched?.matchPercentage || m.matchPercentage || 85,
             reason: m.reason || matched?.reason || "Matched on complementary skill interests",
           };
         });
@@ -495,10 +495,16 @@ const createAiAdvisorController = (deps) => {
           const existingMentors = Array.isArray(mergedInsights.mentorSuggestions)
             ? mergedInsights.mentorSuggestions
             : [];
+          const hasStaleFlat65 =
+            existingMentors.length > 1 &&
+            existingMentors.every((m) => Number(m?.matchPercentage) === 65);
           return {
             ...mergedInsights,
             _id: h._id?.toString?.() || h._id,
-            mentorSuggestions: existingMentors.length > 0 ? existingMentors : recommendedMentors,
+            mentorSuggestions:
+              existingMentors.length > 0 && !hasStaleFlat65
+                ? existingMentors
+                : recommendedMentors,
             reply: sanitizeAdvisorReply(h.reply || "", mergedInsights),
           };
         }),

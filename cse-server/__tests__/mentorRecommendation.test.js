@@ -141,5 +141,8 @@ describe("AI & Hybrid Mentor Recommendation", () => {
 
     expect(res.length).toBe(3);
     expect(res[0]._id).toBeTruthy();
+    const uniqueScores = new Set(res.map((m) => m.matchPercentage));
+    expect(uniqueScores.size).toBeGreaterThan(1);
+    expect(res.every((m) => m.matchPercentage === 65)).toBe(false);
   });
 });
