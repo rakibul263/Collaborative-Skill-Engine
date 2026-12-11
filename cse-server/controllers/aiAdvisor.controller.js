@@ -97,6 +97,8 @@ const createAiAdvisorController = (deps) => {
         findMentorSuggestions({
           usersCollection,
           currentUser: userProfile,
+          goal: goal || "",
+          message: message.trim(),
           limit: 5,
         }),
         getCachedApprovedCourses().catch(() => []),
@@ -119,6 +121,7 @@ const createAiAdvisorController = (deps) => {
               (real.fullName && real.fullName.toLowerCase() === m.fullName?.toLowerCase())
           );
           return {
+            _id: matched?._id || m._id || null,
             fullName: matched?.fullName || m.fullName,
             email: matched?.email || m.email,
             profileImage: matched?.profileImage || m.profileImage || null,
@@ -241,6 +244,8 @@ const createAiAdvisorController = (deps) => {
         findMentorSuggestions({
           usersCollection,
           currentUser: userProfile,
+          goal: goal || "",
+          message: message.trim(),
           limit: 5,
         }),
         getCachedApprovedCourses().catch(() => []),

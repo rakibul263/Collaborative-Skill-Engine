@@ -185,13 +185,7 @@ const emitOnlineUsers = () => {
   io.emit("presence:online-users", getOnlineEmails());
 };
 
-const normalize = (s = "") => {
-  return s
-    .toLowerCase()
-    .replace(/\.js/g, "")
-    .replace(/\s+/g, "")
-    .replace(/[^a-z]/g, "");
-};
+const { normalize } = require("./utils/skillNormalize");
 
 const createFuse = (skills) => {
   return new Fuse(skills, {
@@ -2870,11 +2864,17 @@ async function run() {
           return res.status(404).send({ message: "User not found" });
         }
 
-        const learnSkills =
-          currentUser.learnSkills?.map((s) => ({
+        const learnSkills = (currentUser.learnSkills || [])
+          .map((s) =>
+            typeof s === "object" && s !== null
+              ? String(s.label || s.original || s.name || "").trim()
+              : String(s || "").trim()
+          )
+          .filter(Boolean)
+          .map((s) => ({
             original: s,
             normalized: normalize(s),
-          })) || [];
+          }));
 
         const otherUsers = mentorPool.poolUsers.filter(
           (u) => String(u.email || "").toLowerCase().trim() !== lowerEmail
@@ -2884,23 +2884,35 @@ async function run() {
         const pendingRequestMap = new Map();
         pendingRequests.forEach((request) => {
           const isSender = String(request.senderEmail || "").toLowerCase().trim() === lowerEmail;
-          const otherEmail = isSender ? request.receiverEmail : request.senderEmail;
+          const otherEmail = String(
+            isSender ? request.receiverEmail : request.senderEmail || ""
+          )
+            .toLowerCase()
+            .trim();
 
           const connectionStatus = isSender ? "sent" : "received";
-          pendingRequestMap.set(otherEmail, {
-            connectionStatus,
-            requestId: request._id,
-          });
+          if (otherEmail) {
+            pendingRequestMap.set(otherEmail, {
+              connectionStatus,
+              requestId: request._id,
+            });
+          }
         });
 
         let results = [];
 
         for (let user of otherUsers) {
-          const teachSkills =
-            user.teachSkills?.map((s) => ({
+          const teachSkills = (user.teachSkills || [])
+            .map((s) =>
+              typeof s === "object" && s !== null
+                ? String(s.label || s.original || s.name || "").trim()
+                : String(s || "").trim()
+            )
+            .filter(Boolean)
+            .map((s) => ({
               original: s,
               normalized: normalize(s),
-            })) || [];
+            }));
 
           if (teachSkills.length === 0) continue;
 
@@ -2938,44 +2950,46 @@ async function run() {
             }
           }
 
-          if (matchCount > 0 || learnSkills.length === 0) {
-            const percentage = learnSkills.length > 0
-              ? Math.round((matchCount / learnSkills.length) * 100)
-              : Math.min(85 + (teachSkills.length * 3), 98);
+          const percentage =
+            learnSkills.length > 0
+              ? matchCount > 0
+                ? Math.min(99, Math.max(70, Math.round((matchCount / learnSkills.length) * 100)))
+                : Math.min(62 + teachSkills.length * 3, 79)
+              : Math.min(85 + teachSkills.length * 3, 98);
 
-            const isConnected = (currentUser.connections || []).some(
-              (connection) => connection.email === user.email,
-            );
-            const requestInfo = pendingRequestMap.get(user.email);
+          const userEmailLower = String(user.email || "").toLowerCase().trim();
+          const isConnected = (currentUser.connections || []).some(
+            (connection) => String(connection.email || "").toLowerCase().trim() === userEmailLower,
+          );
+          const requestInfo = pendingRequestMap.get(userEmailLower);
 
-            let connectionStatus = "none";
-            if (isConnected) connectionStatus = "connected";
-            else if (requestInfo?.connectionStatus)
-              connectionStatus = requestInfo.connectionStatus;
+          let connectionStatus = "none";
+          if (isConnected) connectionStatus = "connected";
+          else if (requestInfo?.connectionStatus)
+            connectionStatus = requestInfo.connectionStatus;
 
-            results.push({
-              _id: user._id,
-              fullName: user.fullName || user.name || "Expert Mentor",
-              email: user.email,
-              profileImage: user.profileImage || user.photoURL,
-              bio: user.bio || user.about || "",
-              headline: user.headline || user.designation || "",
-              education: user.education || "Verified Practitioner",
-              teachLevel: user.teachLevel || "Expert",
-              learnLevel: user.learnLevel || "Learner",
-              teachSkills: user.teachSkills || [],
-              learnSkills: user.learnSkills || [],
-              connectionStatus,
-              requestId: requestInfo?.requestId || null,
-              averageRating: ratingMap.get(user.email)?.averageRating || 0,
-              totalRatings: ratingMap.get(user.email)?.totalRatings || 0,
+          results.push({
+            _id: user._id,
+            fullName: user.fullName || user.name || "Expert Mentor",
+            email: user.email,
+            profileImage: user.profileImage || user.photoURL,
+            bio: user.bio || user.about || "",
+            headline: user.headline || user.designation || "",
+            education: user.education || "Verified Practitioner",
+            teachLevel: user.teachLevel || "Expert",
+            learnLevel: user.learnLevel || "Learner",
+            teachSkills: user.teachSkills || [],
+            learnSkills: user.learnSkills || [],
+            connectionStatus,
+            requestId: requestInfo?.requestId || null,
+            averageRating: ratingMap.get(user.email)?.averageRating || 0,
+            totalRatings: ratingMap.get(user.email)?.totalRatings || 0,
 
-              matchCount,
-              matchPercentage: percentage,
-              matchedSkills,
-              score: matchCount > 0 ? totalScore / matchCount : 1,
-            });
-          }
+            matchCount,
+            matchPercentage: percentage,
+            matchedSkills,
+            score: matchCount > 0 ? totalScore / matchCount : 1,
+          });
         }
 
         results.sort((a, b) => {

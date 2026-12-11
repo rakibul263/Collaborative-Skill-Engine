@@ -45,6 +45,44 @@ const HYBRID_SUGGESTIONS = [
   "Machine Learning Scikit-Learn data science and statistics foundations",
 ];
 
+const levenshtein = (a = "", b = "") => {
+  const m = a.length;
+  const n = b.length;
+  if (Math.abs(m - n) > 2) return 3;
+  const dp = Array.from({ length: m + 1 }, (_, i) => [i]);
+  for (let j = 1; j <= n; j++) dp[0][j] = j;
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost);
+    }
+  }
+  return dp[m][n];
+};
+
+const fuzzyTextMatches = (text = "", term = "") => {
+  const cleanText = String(text || "").toLowerCase();
+  const cleanTerm = String(term || "").toLowerCase().trim();
+  if (!cleanTerm) return true;
+  if (cleanText.includes(cleanTerm)) return true;
+
+  const queryWords = cleanTerm.split(/\s+/).filter((w) => w.length >= 3);
+  if (queryWords.length === 0) return false;
+
+  const textTokens = cleanText
+    .replace(/\.js/g, "")
+    .split(/[^a-z0-9+#]+/)
+    .filter((t) => t.length >= 2);
+
+  return queryWords.some((q) => {
+    const cleanQ = q.replace(/\.js/g, "");
+    const maxDist = cleanQ.length >= 6 ? 2 : 1;
+    return textTokens.some(
+      (tok) => tok.includes(cleanQ) || cleanQ.includes(tok) || levenshtein(tok, cleanQ) <= maxDist
+    );
+  });
+};
+
 const FindMentors = () => {
   const { user } = useAuth();
   const initialMentors = useMemo(
@@ -166,17 +204,17 @@ const FindMentors = () => {
 
     const term = searchTerm.trim().toLowerCase();
 
-    // 1. Filter
+    // 1. Filter (supports typo-tolerant fuzzy skill & profile matching)
     const filtered = mentors.filter((m) => {
-      const nameMatch = m.fullName?.toLowerCase().includes(term);
-      const headlineMatch = m.headline?.toLowerCase().includes(term);
-      const bioMatch = m.bio?.toLowerCase().includes(term);
+      const nameMatch = fuzzyTextMatches(m.fullName, term);
+      const headlineMatch = fuzzyTextMatches(m.headline, term);
+      const bioMatch = fuzzyTextMatches(m.bio, term);
       const skillMatch = m.teachSkills?.some((s) => {
         const name = typeof s === "object" ? s.label || s.original || "" : s;
-        return name.toLowerCase().includes(term);
+        return fuzzyTextMatches(name, term);
       });
       const matchedSkillMatch = m.matchedSkills?.some((s) =>
-        s.learnSkill?.toLowerCase().includes(term)
+        fuzzyTextMatches(s.learnSkill, term)
       );
 
       const matchesSearch =
@@ -320,17 +358,40 @@ const FindMentors = () => {
               </button>
             </div>
 
-            {searchMode === "hybrid" && hybridResults && (
+            <div className="flex flex-wrap items-center gap-2">
               <button
+                type="button"
+                disabled={hybridLoading}
                 onClick={() => {
-                  setHybridResults(null);
-                  setHybridQuery("");
+                  const skills = (user?.dbUser?.learnSkills || [])
+                    .map((s) => (typeof s === "object" ? s.label || s.original || "" : s))
+                    .filter(Boolean);
+                  const autoQuery =
+                    skills.length > 0
+                      ? `Recommend mentors for ${skills.join(", ")}`
+                      : "Suggest best mentors for my profile";
+                  setSearchMode("hybrid");
+                  setHybridQuery(autoQuery);
+                  handleRunHybridSearch(autoQuery);
                 }}
-                className="text-xs text-indigo-400 hover:text-indigo-300 underline font-medium"
+                className="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-gradient-to-r from-indigo-600/90 to-purple-600/90 hover:from-indigo-500 hover:to-purple-500 text-white border border-indigo-400/30 shadow-md shadow-indigo-600/20 flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
               >
-                Clear AI Results & Show All
+                <Zap size={13} className="text-amber-300" />
+                <span>AI Suggest For Me</span>
               </button>
-            )}
+
+              {searchMode === "hybrid" && hybridResults && (
+                <button
+                  onClick={() => {
+                    setHybridResults(null);
+                    setHybridQuery("");
+                  }}
+                  className="text-xs text-indigo-400 hover:text-indigo-300 underline font-medium"
+                >
+                  Clear AI Results & Show All
+                </button>
+              )}
+            </div>
           </div>
 
           {/* HYBRID VECTOR SEARCH PANEL */}

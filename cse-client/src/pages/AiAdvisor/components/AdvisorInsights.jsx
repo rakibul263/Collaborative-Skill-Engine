@@ -205,6 +205,18 @@ const MentorCard = ({ mentor }) => {
         <p className="text-[10px] text-slate-400 font-medium truncate">
           {mentor.reason || "Matched on complementary skill interests"}
         </p>
+        {Array.isArray(mentor.teachSkills) && mentor.teachSkills.length > 0 && (
+          <div className="flex flex-wrap gap-1 pt-0.5">
+            {mentor.teachSkills.slice(0, 3).map((sk, idx) => (
+              <span
+                key={idx}
+                className="text-[9px] px-1.5 py-0.5 rounded bg-rose-500/10 border border-rose-500/20 text-rose-300 font-medium"
+              >
+                {typeof sk === "object" ? sk.label || sk.original || "" : sk}
+              </span>
+            ))}
+          </div>
+        )}
       </div>
       <div className="flex items-center gap-1.5 shrink-0">
         {mentorEmail && (
@@ -552,7 +564,7 @@ const AdvisorInsights = ({ data, profile, onAction, onDownloadReport }) => {
             {tab === "mentors" && (
               <>
                 {!hasMentors ? (
-                  <EmptyState icon={Users} title="Finding peer mentors" description="We're matching peer mentors across our verified community." />
+                  <EmptyState icon={Users} title="No peer mentors matched yet" description="Ask the AI advisor about a skill you want to learn to see verified peer mentors." />
                 ) : (
                   activeData.mentorSuggestions.map((m, i) => (
                     <MentorCard key={i} mentor={m} />

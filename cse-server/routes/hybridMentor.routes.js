@@ -52,7 +52,7 @@ const registerHybridMentorRoutes = (
         lowerEmail
           ? usersCollection.findOne(
               { email: { $in: emailVariants } },
-              { projection: { email: 1, connections: 1 } }
+              { projection: { email: 1, connections: 1, learnSkills: 1 } }
             )
           : Promise.resolve(null),
         connectionRequestsCollection && emailVariants.length > 0
@@ -165,6 +165,7 @@ const registerHybridMentorRoutes = (
       const results = await retrieveHybridRecommendedMentors({
         mentors: formattedMentors,
         query: String(query).trim(),
+        userLearnSkills: currentUserDoc?.learnSkills || [],
         alpha: Math.max(0.1, Math.min(0.9, Number(alpha) || 0.65)),
         limit: Math.max(1, Math.min(20, Number(limit) || 8)),
       });

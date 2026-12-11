@@ -759,6 +759,9 @@ USER CONTEXT:
 - Learn Skills: ${(userProfile.learnSkills || []).join(", ") || "None"}
 - Platform Chat Summary: ${memoryContext?.platformChatSummary || "None"}
 
+AVAILABLE PLATFORM MENTORS (recommend relevant ones by name & skills in [REPLY] when helpful or requested):
+${mentorSuggestions && mentorSuggestions.length > 0 ? JSON.stringify(mentorSuggestions.slice(0, 5).map((m) => ({ fullName: m.fullName, teachSkills: m.teachSkills, teachLevel: m.teachLevel, matchPercentage: m.matchPercentage, reason: m.reason })), null, 2) : "No mentors available."}
+
 DOMAIN KNOWLEDGE BASE:
 ${ragContext || "No domain knowledge retrieved."}
 
