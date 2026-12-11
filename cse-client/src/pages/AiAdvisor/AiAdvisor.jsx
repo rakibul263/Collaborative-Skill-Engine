@@ -130,9 +130,7 @@ const AiAdvisor = () => {
     if (!getCachedData("/ai-advisor/history")) setLoadingHistory(true);
     try {
       const { history: sessions, recommendedMentors: liveMentors } = await fetchAdvisorOverview();
-      if (Array.isArray(liveMentors) && liveMentors.length > 0) {
-        setRecommendedMentors(liveMentors);
-      }
+      setRecommendedMentors(Array.isArray(liveMentors) ? liveMentors : []);
       setHistory(
         sessions.map((s) => ({
           _id: s._id,
@@ -157,10 +155,9 @@ const AiAdvisor = () => {
           suggestedProjects: lastFull.suggestedProjects,
           recommendedSkills: lastFull.recommendedSkills,
           prioritySteps: lastFull.prioritySteps,
-          mentorSuggestions:
-            lastFull.mentorSuggestions?.length > 0
-              ? lastFull.mentorSuggestions
-              : liveMentors || [],
+          mentorSuggestions: Array.isArray(lastFull.mentorSuggestions)
+            ? lastFull.mentorSuggestions
+            : liveMentors || [],
           courseSuggestions: lastFull.courseSuggestions || [],
         });
       }
@@ -221,9 +218,9 @@ const AiAdvisor = () => {
         },
         (finalPayload) => {
           setLatestResponse(finalPayload);
-          if (Array.isArray(finalPayload.mentorSuggestions) && finalPayload.mentorSuggestions.length > 0) {
-            setRecommendedMentors(finalPayload.mentorSuggestions);
-          }
+          setRecommendedMentors(
+            Array.isArray(finalPayload.mentorSuggestions) ? finalPayload.mentorSuggestions : []
+          );
           setHistory((prev) =>
             prev.map((turn) =>
               turn._id === optimistic._id

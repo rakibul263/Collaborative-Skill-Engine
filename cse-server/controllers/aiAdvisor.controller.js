@@ -17,6 +17,7 @@ const createAiAdvisorController = (deps) => {
     messagesCollection,
     aiAdvisorSessionsCollection,
     coursesCollection,
+    ratingsCollection,
   } = deps;
 
   let approvedCoursesCache = null;
@@ -94,10 +95,11 @@ const createAiAdvisorController = (deps) => {
         }),
         findMentorSuggestions({
           usersCollection,
+          ratingsCollection,
           currentUser: userProfile,
           goal: goal || "",
           message: message.trim(),
-          limit: 5,
+          limit: 3,
         }),
         getCachedApprovedCourses().catch(() => []),
       ]);
@@ -110,24 +112,48 @@ const createAiAdvisorController = (deps) => {
         mentorSuggestions,
       });
 
-      // Enrich mentor suggestions so emails and profile images match authentic platform records
-      if (Array.isArray(responsePayload.mentorSuggestions) && responsePayload.mentorSuggestions.length > 0) {
-        responsePayload.mentorSuggestions = responsePayload.mentorSuggestions.map((m) => {
-          const matched = mentorSuggestions.find(
-            (real) =>
-              (real.email && real.email.toLowerCase() === m.email?.toLowerCase()) ||
-              (real.fullName && real.fullName.toLowerCase() === m.fullName?.toLowerCase())
-          );
-          return {
-            _id: matched?._id || m._id || null,
-            fullName: matched?.fullName || m.fullName,
-            email: matched?.email || m.email,
-            profileImage: matched?.profileImage || m.profileImage || null,
-            teachSkills: matched?.teachSkills || m.teachSkills || [],
-            matchPercentage: matched?.matchPercentage || m.matchPercentage || 85,
-            reason: m.reason || matched?.reason || "Matched on complementary skill interests",
-          };
-        });
+      // Prioritize best mentor per AI-detected skill from response
+      const aiDetectedSkills = Array.from(
+        new Set(
+          [
+            ...(Array.isArray(responsePayload.recommendedSkills) ? responsePayload.recommendedSkills : []),
+            ...(Array.isArray(responsePayload.skillGapAnalysis)
+              ? responsePayload.skillGapAnalysis.map((g) => g?.skill).filter(Boolean)
+              : []),
+          ]
+        )
+      ).slice(0, 6);
+
+      if (aiDetectedSkills.length > 0) {
+        responsePayload.mentorSuggestions = await findMentorSuggestions({
+          usersCollection,
+          ratingsCollection,
+          currentUser: userProfile,
+          goal: goal || responsePayload.careerDirection || "",
+          message: message.trim(),
+          targetSkills: aiDetectedSkills,
+          limit: 3,
+        }).catch(() => mentorSuggestions);
+      } else if (Array.isArray(responsePayload.mentorSuggestions) && responsePayload.mentorSuggestions.length > 0) {
+        responsePayload.mentorSuggestions = responsePayload.mentorSuggestions
+          .slice(0, 3)
+          .map((m) => {
+            const matched = mentorSuggestions.find(
+              (real) =>
+                (real.email && real.email.toLowerCase() === m.email?.toLowerCase()) ||
+                (real.fullName && real.fullName.toLowerCase() === m.fullName?.toLowerCase())
+            );
+            return {
+              _id: matched?._id || m._id || null,
+              fullName: matched?.fullName || m.fullName,
+              email: matched?.email || m.email,
+              profileImage: matched?.profileImage || m.profileImage || null,
+              teachSkills: matched?.teachSkills || m.teachSkills || [],
+              bestForSkills: matched?.bestForSkills || m.bestForSkills || [],
+              matchPercentage: matched?.matchPercentage || m.matchPercentage || 85,
+              reason: matched?.reason || m.reason || "Matched on your target skills",
+            };
+          });
       } else {
         responsePayload.mentorSuggestions = mentorSuggestions;
       }
@@ -241,10 +267,11 @@ const createAiAdvisorController = (deps) => {
         }),
         findMentorSuggestions({
           usersCollection,
+          ratingsCollection,
           currentUser: userProfile,
           goal: goal || "",
           message: message.trim(),
-          limit: 5,
+          limit: 3,
         }),
         getCachedApprovedCourses().catch(() => []),
       ]);
@@ -318,29 +345,33 @@ const createAiAdvisorController = (deps) => {
 
       if (isAborted || res.writableEnded) return;
 
-      // Refine mentor suggestions using AI's detected skill gaps & recommended skills when available
-      const aiDetectedSkills = [
-        ...(Array.isArray(responsePayload.recommendedSkills) ? responsePayload.recommendedSkills : []),
-        ...(Array.isArray(responsePayload.skillGapAnalysis)
-          ? responsePayload.skillGapAnalysis.map((g) => g?.skill).filter(Boolean)
-          : []),
-      ].slice(0, 6);
+      // Match ONLY best mentor(s) for the specific skills recommended in the AI response
+      const aiDetectedSkills = Array.from(
+        new Set([
+          ...(Array.isArray(responsePayload.recommendedSkills) ? responsePayload.recommendedSkills : []),
+          ...(Array.isArray(responsePayload.skillGapAnalysis)
+            ? responsePayload.skillGapAnalysis.map((g) => g?.skill).filter(Boolean)
+            : []),
+        ])
+      ).slice(0, 6);
 
       if (aiDetectedSkills.length > 0) {
         try {
           const refinedMentors = await findMentorSuggestions({
             usersCollection,
+            ratingsCollection,
             currentUser: userProfile,
             goal: goal || responsePayload.careerDirection || "",
-            message: `${message.trim()} ${aiDetectedSkills.join(" ")}`.trim(),
-            limit: 5,
+            message: message.trim(),
+            targetSkills: aiDetectedSkills,
+            limit: 3,
           });
-          if (refinedMentors.length > 0) {
-            responsePayload.mentorSuggestions = refinedMentors;
-          }
+          responsePayload.mentorSuggestions = refinedMentors;
         } catch (mErr) {
           console.warn("[AI Advisor Stream Mentor Refine]", mErr.message);
         }
+      } else {
+        responsePayload.mentorSuggestions = mentorSuggestions.slice(0, 3);
       }
 
       responsePayload.courseSuggestions = courseSuggestions;
@@ -476,12 +507,23 @@ const createAiAdvisorController = (deps) => {
       );
 
       const lastTurn = history.at(-1);
+      const lastTurnSkills = Array.from(
+        new Set([
+          ...(Array.isArray(lastTurn?.recommendedSkills) ? lastTurn.recommendedSkills : []),
+          ...(Array.isArray(lastTurn?.skillGapAnalysis)
+            ? lastTurn.skillGapAnalysis.map((g) => g?.skill).filter(Boolean)
+            : []),
+        ])
+      ).slice(0, 6);
+
       const recommendedMentors = await findMentorSuggestions({
         usersCollection,
+        ratingsCollection,
         currentUser: userProfile,
         goal: lastTurn?.goal || "",
         message: lastTurn?.userMessage || "",
-        limit: 5,
+        targetSkills: lastTurnSkills,
+        limit: 3,
       }).catch(() => []);
 
       return res.json({
@@ -495,15 +537,15 @@ const createAiAdvisorController = (deps) => {
           const existingMentors = Array.isArray(mergedInsights.mentorSuggestions)
             ? mergedInsights.mentorSuggestions
             : [];
-          const hasStaleFlat65 =
-            existingMentors.length > 1 &&
-            existingMentors.every((m) => Number(m?.matchPercentage) === 65);
+          const hasLegacyUnfiltered =
+            existingMentors.length > 0 &&
+            existingMentors.some((m) => !Array.isArray(m?.bestForSkills));
           return {
             ...mergedInsights,
             _id: h._id?.toString?.() || h._id,
             mentorSuggestions:
-              existingMentors.length > 0 && !hasStaleFlat65
-                ? existingMentors
+              existingMentors.length > 0 && !hasLegacyUnfiltered
+                ? existingMentors.slice(0, 3)
                 : recommendedMentors,
             reply: sanitizeAdvisorReply(h.reply || "", mergedInsights),
           };

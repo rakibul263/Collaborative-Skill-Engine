@@ -2,23 +2,84 @@ const Fuse = require("fuse.js");
 const { normalize } = require("../utils/skillNormalize");
 const { retrieveHybridRecommendedMentors } = require("./hybridMentorRetrieval.service");
 
-const createFuse = (skills) =>
-  new Fuse(skills, {
-    includeScore: true,
-    threshold: 0.4,
-  });
-
 const extractSkillLabel = (s) =>
   typeof s === "object" && s !== null
     ? String(s.label || s.original || s.name || "").trim()
     : String(s || "").trim();
 
+const levelWeight = (teachLevel = "") => {
+  const lvl = String(teachLevel || "").toLowerCase();
+  if (lvl.includes("lead") || lvl.includes("principal") || lvl.includes("senior")) return 0.18;
+  if (lvl.includes("expert")) return 0.14;
+  if (lvl.includes("intermediate") || lvl.includes("specialist")) return 0.08;
+  return 0.02;
+};
+
+// Score how strongly a mentor teaches one specific skill (returns 0 if unrelated)
+const scoreMentorForSkill = (mentor, targetSkill) => {
+  const targetClean = extractSkillLabel(targetSkill);
+  const targetNorm = normalize(targetClean);
+  if (!targetNorm || targetNorm.length < 1) return { score: 0, matchedSkill: null };
+
+  const teachSkills = (mentor.teachSkills || [])
+    .map(extractSkillLabel)
+    .filter(Boolean)
+    .map((orig) => ({ original: orig, normalized: normalize(orig) }))
+    .filter((t) => t.normalized);
+
+  if (teachSkills.length === 0) return { score: 0, matchedSkill: null };
+
+  // 1. Exact normalized skill match
+  const exact = teachSkills.find((t) => t.normalized === targetNorm);
+  if (exact) {
+    return { score: 1.0, matchedSkill: exact.original };
+  }
+
+  // 2. Clean sub-token or compound phrase match (e.g. "Next.js" vs "Next.js 15 App Router")
+  const subWords = targetClean
+    .toLowerCase()
+    .split(/[\s,/()&+-]+/)
+    .map((w) => normalize(w))
+    .filter((w) => w.length >= 2);
+
+  for (const t of teachSkills) {
+    if (
+      (t.normalized.length >= 3 && targetNorm.includes(t.normalized)) ||
+      (targetNorm.length >= 3 && t.normalized.includes(targetNorm))
+    ) {
+      return { score: 0.9, matchedSkill: t.original };
+    }
+    if (subWords.some((sw) => sw === t.normalized)) {
+      return { score: 0.85, matchedSkill: t.original };
+    }
+  }
+
+  // 3. Fuse.js typo-tolerant match (tight threshold so unrelated skills don't leak)
+  if (targetNorm.length >= 3) {
+    const fuse = new Fuse(
+      teachSkills.map((t) => t.normalized),
+      { includeScore: true, threshold: 0.32 }
+    );
+    const hits = fuse.search(targetNorm);
+    if (hits.length > 0 && hits[0].score <= 0.32) {
+      return {
+        score: Math.max(0.68, 1 - hits[0].score),
+        matchedSkill: teachSkills[hits[0].refIndex].original,
+      };
+    }
+  }
+
+  return { score: 0, matchedSkill: null };
+};
+
 const findMentorSuggestions = async ({
   usersCollection,
+  ratingsCollection = null,
   currentUser,
   goal = "",
   message = "",
-  limit = 5,
+  targetSkills = [],
+  limit = 3,
 }) => {
   const rawEmail = String(currentUser?.email || "").trim();
   const lowerEmail = rawEmail.toLowerCase();
@@ -26,11 +87,7 @@ const findMentorSuggestions = async ({
 
   const learnSkills = (currentUser?.learnSkills || [])
     .map(extractSkillLabel)
-    .filter(Boolean)
-    .map((s) => ({
-      original: s,
-      normalized: normalize(s),
-    }));
+    .filter(Boolean);
 
   const otherUsers = await usersCollection
     .find(
@@ -60,175 +117,212 @@ const findMentorSuggestions = async ({
     .limit(200)
     .toArray();
 
-  const candidateMentors = otherUsers
-    .filter((u) => String(u.email || "").toLowerCase().trim() !== lowerEmail)
-    .map((u) => ({
-      _id: u._id,
-      fullName: u.fullName || u.name || "Expert Mentor",
-      email: u.email,
-      profileImage: u.profileImage || u.photoURL || null,
-      bio: u.bio || u.about || "",
-      headline: u.headline || u.designation || "",
-      education: u.education || "",
-      teachLevel: u.teachLevel || "Expert",
-      teachSkills: Array.isArray(u.teachSkills)
-        ? u.teachSkills.map(extractSkillLabel).filter(Boolean)
-        : [],
-    }))
+  const filteredUsers = otherUsers.filter(
+    (u) => String(u.email || "").toLowerCase().trim() !== lowerEmail
+  );
+
+  // Fetch ratings if available so higher-rated mentors win per-skill ties
+  let ratingMap = new Map();
+  if (ratingsCollection && filteredUsers.length > 0) {
+    try {
+      const mentorEmails = Array.from(
+        new Set(
+          filteredUsers.flatMap((u) => {
+            const e = String(u.email || "").trim();
+            return e ? [e, e.toLowerCase()] : [];
+          })
+        )
+      );
+      if (mentorEmails.length > 0) {
+        const ratingSummary = await ratingsCollection
+          .aggregate([
+            { $match: { targetEmail: { $in: mentorEmails }, fraudStatus: { $ne: "QUARANTINED" } } },
+            {
+              $group: {
+                _id: { $toLower: "$targetEmail" },
+                averageRating: { $avg: "$rating" },
+                totalRatings: { $sum: 1 },
+              },
+            },
+          ])
+          .toArray();
+        ratingMap = new Map(
+          ratingSummary
+            .filter((r) => r._id)
+            .map((r) => [
+              String(r._id).toLowerCase(),
+              {
+                averageRating: Number((r.averageRating || 0).toFixed(1)),
+                totalRatings: r.totalRatings || 0,
+              },
+            ])
+        );
+      }
+    } catch {
+      ratingMap = new Map();
+    }
+  }
+
+  const candidateMentors = filteredUsers
+    .map((u) => {
+      const emailLower = String(u.email || "").toLowerCase().trim();
+      const rating = ratingMap.get(emailLower) || { averageRating: 0, totalRatings: 0 };
+      return {
+        _id: u._id,
+        fullName: u.fullName || u.name || "Expert Mentor",
+        email: u.email,
+        profileImage: u.profileImage || u.photoURL || null,
+        bio: u.bio || u.about || "",
+        headline: u.headline || u.designation || "",
+        education: u.education || "",
+        teachLevel: u.teachLevel || "Expert",
+        teachSkills: Array.isArray(u.teachSkills)
+          ? u.teachSkills.map(extractSkillLabel).filter(Boolean)
+          : [],
+        averageRating: rating.averageRating,
+        totalRatings: rating.totalRatings,
+      };
+    })
     .filter((m) => m.teachSkills.length > 0);
 
   if (candidateMentors.length === 0) {
     return [];
   }
 
-  // 1. Query-aware Hybrid Retrieval (uses message + goal, falling back to learnSkills or top mentors)
-  const queryText = [message, goal].filter(Boolean).join(" ").trim();
-  const hybridMatches = await retrieveHybridRecommendedMentors({
-    mentors: candidateMentors,
-    query: queryText,
-    userLearnSkills: learnSkills.map((s) => s.original),
-    alpha: 0.65,
-    limit: Math.max(limit, 8),
-    allowFallbackTop: true,
-  });
+  // Clean list of AI-recommended / target skills to match
+  const cleanTargetSkills = Array.from(
+    new Set((targetSkills || []).map(extractSkillLabel).filter(Boolean))
+  );
 
-  // 2. Profile LearnSkills + Fuse.js exact/fuzzy skill overlap
-  const profileMatches = [];
-  if (learnSkills.length > 0) {
-    for (const user of candidateMentors) {
-      const teachSkills = user.teachSkills.map((s) => ({
-        original: s,
-        normalized: normalize(s),
-      }));
+  // 1. Pick ONLY the single best mentor for each target skill (AI response skills or user learnSkills)
+  const skillsToMatch =
+    cleanTargetSkills.length > 0
+      ? cleanTargetSkills
+      : !String(message || "").trim()
+      ? learnSkills
+      : [];
 
-      const fuse = createFuse(teachSkills.map((s) => s.normalized));
-      let matchCount = 0;
-      const matchedSkills = [];
+  const chosenMap = new Map(); // key: lowerEmail -> { mentor, bestForSkills: Set, matchedSkills: [], bestScore }
 
-      for (const learn of learnSkills) {
-        const exact = teachSkills.find((t) => t.normalized === learn.normalized);
-        if (exact) {
-          matchCount++;
-          matchedSkills.push({
-            learnSkill: learn.original,
-            matchedWith: exact.original,
-          });
-          continue;
-        }
-        const matches = fuse.search(learn.normalized);
-        if (matches.length > 0 && matches[0].score <= 0.4) {
-          const matchedSkill = teachSkills[matches[0].refIndex];
-          matchCount++;
-          matchedSkills.push({
-            learnSkill: learn.original,
-            matchedWith: matchedSkill.original,
-          });
-        }
+  for (const skill of skillsToMatch) {
+    let winner = null;
+    let winnerRank = -1;
+    let winnerSkillMatch = null;
+
+    for (const mentor of candidateMentors) {
+      const { score, matchedSkill } = scoreMentorForSkill(mentor, skill);
+      if (score < 0.68) continue;
+
+      const ratingBonus = Number(mentor.averageRating || 0) * 0.04;
+      const totalRank = score + levelWeight(mentor.teachLevel) + ratingBonus;
+      if (totalRank > winnerRank) {
+        winnerRank = totalRank;
+        winner = mentor;
+        winnerSkillMatch = matchedSkill || skill;
       }
+    }
 
-      if (matchCount > 0) {
-        profileMatches.push({
-          ...user,
-          matchCount,
-          matchPercentage: Math.min(99, Math.max(65, Math.round((matchCount / learnSkills.length) * 100))),
-          matchedSkills,
-          reason: `Teaches ${matchedSkills.map((ms) => ms.matchedWith).slice(0, 3).join(", ")} (matches your learn skills)`,
+    if (winner) {
+      const key = String(winner.email || winner._id || "").toLowerCase();
+      if (!chosenMap.has(key)) {
+        chosenMap.set(key, {
+          mentor: winner,
+          bestForSkills: new Set(),
+          matchedSkills: [],
+          bestScore: winnerRank,
         });
       }
+      const entry = chosenMap.get(key);
+      entry.bestForSkills.add(winnerSkillMatch);
+      entry.matchedSkills.push({
+        learnSkill: skill,
+        matchedWith: winnerSkillMatch,
+      });
+      if (winnerRank > entry.bestScore) entry.bestScore = winnerRank;
     }
-    profileMatches.sort((a, b) => b.matchCount - a.matchCount);
   }
 
-  // 3. Merge hybrid query matches first, then profile matches, deduplicated by lowercase email
-  const merged = [];
-  const seen = new Set();
-
-  const computeFitPercentage = ({ hybridMetrics, profileMatch, mentor, rankIndex }) => {
-    const dense = Number(hybridMetrics?.denseScore || 0);
-    const bm25 = Number(hybridMetrics?.bm25Score || 0);
-    const hybrid = Number(hybridMetrics?.hybridScore || 0);
-    const isGenericFallback = String(hybridMetrics?.matchReason || "").startsWith(
-      "Top-rated active community"
-    );
-    const matchedTokenCount =
-      !isGenericFallback && Array.isArray(hybridMetrics?.matchedTokens)
-        ? hybridMetrics.matchedTokens.length
-        : 0;
-    const profileLearnCount = learnSkills.length;
-    const profileHitCount = Number(profileMatch?.matchCount || 0);
-    const skillBreadth = Array.isArray(mentor.teachSkills) ? mentor.teachSkills.length : 0;
-    const lvl = String(mentor.teachLevel || "").toLowerCase();
-    const levelBonus =
-      lvl.includes("lead") || lvl.includes("senior") || lvl.includes("expert") ? 4 : 2;
-
-    // Case A: Direct learnSkills or query technology overlap
-    if (profileHitCount > 0 || matchedTokenCount > 0 || (!isGenericFallback && bm25 >= 25)) {
-      const profileRatio =
-        profileLearnCount > 0 ? Math.round((profileHitCount / profileLearnCount) * 100) : 0;
-      const tokenScore = Math.min(96, 68 + matchedTokenCount * 8 + Math.round(bm25 * 0.18));
-      const weighted = Math.round(
-        Math.max(profileRatio, tokenScore) * 0.65 +
-          Math.max(hybrid, dense) * 0.35 +
-          Math.min(5, skillBreadth) +
-          levelBonus -
-          rankIndex * 3
-      );
-      return Math.max(70, Math.min(98, weighted));
-    }
-
-    // Case B: Conceptual / general community mentor match (still differentiated by semantic score, breadth & rank)
-    const semanticBase = Math.round(
-      52 + dense * 0.14 + hybrid * 0.1 + Math.min(6, skillBreadth) + levelBonus - rankIndex * 4
-    );
-    return Math.max(55, Math.min(86, semanticBase));
-  };
-
-  for (const hm of hybridMatches) {
-    const key = String(hm.email || hm._id || "").toLowerCase();
-    if (!key || seen.has(key)) continue;
-    seen.add(key);
-    const pm = profileMatches.find((p) => String(p.email || "").toLowerCase() === key);
-    const rankIndex = merged.length;
-    const fitPercentage = computeFitPercentage({
-      hybridMetrics: hm.hybridMetrics,
-      profileMatch: pm,
-      mentor: hm,
-      rankIndex,
+  const perSkillResults = Array.from(chosenMap.values())
+    .sort((a, b) => {
+      if (b.bestForSkills.size !== a.bestForSkills.size) {
+        return b.bestForSkills.size - a.bestForSkills.size;
+      }
+      return b.bestScore - a.bestScore;
+    })
+    .slice(0, limit)
+    .map((entry, idx) => {
+      const bestSkillsArr = Array.from(entry.bestForSkills);
+      return {
+        _id: entry.mentor._id,
+        fullName: entry.mentor.fullName,
+        email: entry.mentor.email,
+        profileImage: entry.mentor.profileImage,
+        teachLevel: entry.mentor.teachLevel,
+        teachSkills: entry.mentor.teachSkills,
+        averageRating: entry.mentor.averageRating,
+        totalRatings: entry.mentor.totalRatings,
+        bestForSkills: bestSkillsArr,
+        matchedSkills: entry.matchedSkills,
+        matchPercentage: Math.max(75, Math.min(98, Math.round(96 - idx * 4))),
+        reason: `Best mentor to learn ${bestSkillsArr.slice(0, 3).join(", ")}`,
+      };
     });
-    merged.push({
+
+  if (perSkillResults.length > 0) {
+    return perSkillResults;
+  }
+
+  // 2. Strict Hybrid Retrieval fallback (ONLY returns mentors with real keyword/fuzzy overlap to query/targetSkills — never returns everyone)
+  const hybridQuery = [cleanTargetSkills.join(" "), message, goal]
+    .filter(Boolean)
+    .join(" ")
+    .trim();
+
+  const strictHybrid = await retrieveHybridRecommendedMentors({
+    mentors: candidateMentors,
+    query: hybridQuery,
+    userLearnSkills: cleanTargetSkills.length > 0 ? cleanTargetSkills : learnSkills,
+    alpha: 0.65,
+    limit,
+    allowFallbackTop: false,
+    strictOnly: true,
+  });
+
+  return strictHybrid.slice(0, limit).map((hm, idx) => {
+    const matchedTokens = Array.isArray(hm.hybridMetrics?.matchedTokens)
+      ? hm.hybridMetrics.matchedTokens
+      : [];
+    const bestSkillsArr =
+      matchedTokens.length > 0
+        ? hm.teachSkills.filter((sk) =>
+            matchedTokens.some(
+              (tok) =>
+                sk.toLowerCase().includes(tok.toLowerCase()) ||
+                tok.toLowerCase().includes(sk.toLowerCase())
+            )
+          )
+        : [];
+    const displaySkills =
+      bestSkillsArr.length > 0 ? bestSkillsArr.slice(0, 3) : matchedTokens.slice(0, 3);
+
+    return {
       _id: hm._id,
       fullName: hm.fullName,
       email: hm.email,
       profileImage: hm.profileImage,
       teachLevel: hm.teachLevel,
       teachSkills: hm.teachSkills,
-      matchPercentage: fitPercentage,
-      matchedSkills: pm?.matchedSkills || [],
-      reason: hm.hybridMetrics?.matchedTokens?.length
-        ? `${hm.hybridMetrics.matchReason} (${hm.hybridMetrics.matchedTokens.slice(0, 3).join(", ")})`
-        : pm?.reason || hm.hybridMetrics?.matchReason || "Matched on complementary skill expertise",
-    });
-  }
-
-  for (const pm of profileMatches) {
-    const key = String(pm.email || pm._id || "").toLowerCase();
-    if (!key || seen.has(key)) continue;
-    seen.add(key);
-    const rankIndex = merged.length;
-    merged.push({
-      ...pm,
-      matchPercentage: computeFitPercentage({
-        hybridMetrics: null,
-        profileMatch: pm,
-        mentor: pm,
-        rankIndex,
-      }),
-    });
-  }
-
-  return merged
-    .sort((a, b) => (b.matchPercentage || 0) - (a.matchPercentage || 0))
-    .slice(0, limit);
+      averageRating: hm.averageRating,
+      totalRatings: hm.totalRatings,
+      bestForSkills: displaySkills,
+      matchedSkills: displaySkills.map((sk) => ({ learnSkill: sk, matchedWith: sk })),
+      matchPercentage: Math.max(72, Math.min(96, 92 - idx * 5)),
+      reason:
+        displaySkills.length > 0
+          ? `Best mentor to learn ${displaySkills.join(", ")}`
+          : hm.hybridMetrics?.matchReason || "Matched on your target topic",
+    };
+  });
 };
 
 module.exports = { findMentorSuggestions };

@@ -202,21 +202,41 @@ const MentorCard = ({ mentor }) => {
         <p className="truncate text-xs font-bold text-white group-hover:text-rose-400 transition-colors">
           {mentor.fullName}
         </p>
-        <p className="text-[10px] text-slate-400 font-medium truncate">
-          {mentor.reason || "Matched on complementary skill interests"}
+        <p className="text-[10px] text-slate-300 font-medium leading-snug line-clamp-2">
+          {mentor.reason || "Matched on your target skills"}
         </p>
-        {Array.isArray(mentor.teachSkills) && mentor.teachSkills.length > 0 && (
-          <div className="flex flex-wrap gap-1 pt-0.5">
-            {mentor.teachSkills.slice(0, 3).map((sk, idx) => (
-              <span
-                key={idx}
-                className="text-[9px] px-1.5 py-0.5 rounded bg-rose-500/10 border border-rose-500/20 text-rose-300 font-medium"
-              >
-                {typeof sk === "object" ? sk.label || sk.original || "" : sk}
-              </span>
-            ))}
-          </div>
-        )}
+        {(() => {
+          const targetSkills =
+            Array.isArray(mentor.bestForSkills) && mentor.bestForSkills.length > 0
+              ? mentor.bestForSkills
+              : Array.isArray(mentor.matchedSkills) && mentor.matchedSkills.length > 0
+              ? mentor.matchedSkills.map((ms) => ms.matchedWith || ms.learnSkill).filter(Boolean)
+              : [];
+          const fallbackSkills = Array.isArray(mentor.teachSkills) ? mentor.teachSkills : [];
+          const pills = (targetSkills.length > 0 ? targetSkills : fallbackSkills).slice(0, 3);
+          if (pills.length === 0) return null;
+          return (
+            <div className="flex flex-wrap items-center gap-1 pt-0.5">
+              {targetSkills.length > 0 && (
+                <span className="text-[9px] font-bold uppercase tracking-wider text-emerald-400 mr-0.5">
+                  Best for:
+                </span>
+              )}
+              {pills.map((sk, idx) => (
+                <span
+                  key={idx}
+                  className={`text-[9px] px-1.5 py-0.5 rounded font-medium border ${
+                    targetSkills.length > 0
+                      ? "bg-emerald-500/10 border-emerald-500/25 text-emerald-300"
+                      : "bg-rose-500/10 border-rose-500/20 text-rose-300"
+                  }`}
+                >
+                  {typeof sk === "object" ? sk.label || sk.original || "" : sk}
+                </span>
+              ))}
+            </div>
+          );
+        })()}
       </div>
       <div className="flex items-center gap-1.5 shrink-0">
         {mentorEmail && (
@@ -320,12 +340,11 @@ const AdvisorInsights = ({
 
   const computedData = data || generateCareerIntelligence(profile, null);
   const activeData = computedData;
-  const mentorList =
-    (activeData?.mentorSuggestions || []).length > 0
-      ? activeData.mentorSuggestions
-      : Array.isArray(fallbackMentors)
-      ? fallbackMentors
-      : [];
+  const mentorList = Array.isArray(activeData?.mentorSuggestions)
+    ? activeData.mentorSuggestions
+    : Array.isArray(fallbackMentors)
+    ? fallbackMentors
+    : [];
   const hasDirection = activeData?.careerDirection || activeData?.summary;
   const hasGaps = (activeData?.skillGapAnalysis || activeData?.missingGaps || []).length > 0;
   const hasRoadmap = (activeData?.learningRoadmap || activeData?.roadmap || []).length > 0;
@@ -451,7 +470,7 @@ const AdvisorInsights = ({
                         <div className="flex items-center justify-between">
                           <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-rose-300 flex items-center gap-1.5">
                             <Users size={12} className="text-rose-400" />
-                            <span>Suitable Mentors For You</span>
+                            <span>Best Mentors For These Skills</span>
                           </span>
                           <button
                             type="button"
@@ -608,7 +627,22 @@ const AdvisorInsights = ({
             {tab === "mentors" && (
               <>
                 {!hasMentors ? (
-                  <EmptyState icon={Users} title="No peer mentors matched yet" description="Ask the AI advisor about a skill you want to learn to see verified peer mentors." />
+                  <div className="space-y-3">
+                    <EmptyState
+                      icon={Users}
+                      title="No mentor teaches these exact skills"
+                      description="None of our mentors currently teach the specific skills recommended in this response."
+                    />
+                    <div className="text-center">
+                      <NavLink
+                        to="/find-mentors"
+                        className="inline-flex items-center gap-1.5 px-4 py-2 bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-bold rounded-xl transition"
+                      >
+                        <span>Browse All Mentors</span>
+                        <ArrowRight size={13} />
+                      </NavLink>
+                    </div>
+                  </div>
                 ) : (
                   <div className="space-y-2.5">
                     <div className="p-3 rounded-2xl bg-rose-950/25 border border-rose-500/25 flex items-center justify-between gap-2">

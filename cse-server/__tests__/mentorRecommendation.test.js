@@ -100,7 +100,7 @@ describe("AI & Hybrid Mentor Recommendation", () => {
     expect(withoutLearnSkills.length).toBe(3);
   });
 
-  test("findMentorSuggestions works even when learnSkills is empty using message/goal", async () => {
+  test("findMentorSuggestions returns ONLY the best mentor(s) matching AI targetSkills", async () => {
     const mockUsersCollection = {
       find: () => ({
         limit: () => ({
@@ -109,20 +109,35 @@ describe("AI & Hybrid Mentor Recommendation", () => {
       }),
     };
 
-    const res = await findMentorSuggestions({
+    const pytorchOnly = await findMentorSuggestions({
       usersCollection: mockUsersCollection,
       currentUser: { email: "student@example.com", learnSkills: [] },
       goal: "AI Engineering",
       message: "Please suggest a mentor for PyTorch",
-      limit: 5,
+      targetSkills: ["PyTorch"],
+      limit: 3,
     });
 
-    expect(res.length).toBeGreaterThan(0);
-    expect(res[0]._id).toBe("mentor-2");
-    expect(res[0].fullName).toBe("Karim Hasan");
+    expect(pytorchOnly.length).toBe(1);
+    expect(pytorchOnly[0]._id).toBe("mentor-2");
+    expect(pytorchOnly[0].fullName).toBe("Karim Hasan");
+    expect(pytorchOnly[0].bestForSkills).toContain("PyTorch");
+
+    const multiSkill = await findMentorSuggestions({
+      usersCollection: mockUsersCollection,
+      currentUser: { email: "student@example.com", learnSkills: [] },
+      goal: "",
+      message: "What should I learn?",
+      targetSkills: ["React", "Docker"],
+      limit: 3,
+    });
+
+    expect(multiSkill.length).toBe(2);
+    const names = multiSkill.map((m) => m.fullName).sort();
+    expect(names).toEqual(["Nadia Islam", "Rahim Uddin"]);
   });
 
-  test("findMentorSuggestions returns fallback community mentors when no direct overlap exists", async () => {
+  test("findMentorSuggestions does NOT show unrelated mentors when no mentor teaches targetSkills", async () => {
     const mockUsersCollection = {
       find: () => ({
         limit: () => ({
@@ -134,15 +149,12 @@ describe("AI & Hybrid Mentor Recommendation", () => {
     const res = await findMentorSuggestions({
       usersCollection: mockUsersCollection,
       currentUser: { email: "student@example.com", learnSkills: ["Haskell"] },
-      goal: "",
-      message: "Suggest a mentor for me",
-      limit: 5,
+      goal: "Functional Programming",
+      message: "How do I learn Haskell?",
+      targetSkills: ["Haskell"],
+      limit: 3,
     });
 
-    expect(res.length).toBe(3);
-    expect(res[0]._id).toBeTruthy();
-    const uniqueScores = new Set(res.map((m) => m.matchPercentage));
-    expect(uniqueScores.size).toBeGreaterThan(1);
-    expect(res.every((m) => m.matchPercentage === 65)).toBe(false);
+    expect(res).toEqual([]);
   });
 });

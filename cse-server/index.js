@@ -532,6 +532,7 @@ async function run() {
       messagesCollection,
       aiAdvisorSessionsCollection,
       coursesCollection,
+      ratingsCollection,
     });
 
     initVectorStore()

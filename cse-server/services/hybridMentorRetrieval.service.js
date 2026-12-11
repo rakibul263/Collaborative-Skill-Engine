@@ -274,6 +274,7 @@ const retrieveHybridRecommendedMentors = async ({
   alpha = 0.65, // Dense vs Sparse weighting: 0.65 dense semantic + 0.35 keyword
   limit = 8,
   allowFallbackTop = false,
+  strictOnly = false,
 }) => {
   let cleanQuery = String(query || "").trim();
   if (mentors.length === 0) {
@@ -289,7 +290,9 @@ const retrieveHybridRecommendedMentors = async ({
   if (isGenericDiscovery && learnSkillList.length > 0) {
     cleanQuery = learnSkillList.join(" ");
   } else if (!cleanQuery) {
-    return mentors.slice(0, limit);
+    return strictOnly ? [] : mentors.slice(0, limit);
+  } else if (isGenericDiscovery && strictOnly) {
+    return [];
   }
 
   const effectiveTokens = tokenize(cleanQuery, { removeStopwords: true }).filter(
@@ -487,7 +490,9 @@ const retrieveHybridRecommendedMentors = async ({
     }
 
     // Relevance gate: reject unrelated mentors instead of returning everyone in the database
-    const isRelevant = usedRemoteEmbeddings
+    const isRelevant = strictOnly
+      ? hasKeywordMatch || hasFuzzyMatch
+      : usedRemoteEmbeddings
       ? hasFuzzyMatch || (hasKeywordMatch && rawDense >= 0.55) || rawDense >= 0.618
       : hasKeywordMatch || rawDense >= 0.28;
 
@@ -533,7 +538,7 @@ const retrieveHybridRecommendedMentors = async ({
     return b.hybridMetrics.bm25Score - a.hybridMetrics.bm25Score;
   });
 
-  if (scoredResults.length === 0 && (isGenericDiscovery || allowFallbackTop)) {
+  if (scoredResults.length === 0 && !strictOnly && (isGenericDiscovery || allowFallbackTop)) {
     return [...mentors]
       .sort((a, b) => {
         const scoreA = (Number(a.averageRating || 0) * 10) + (toSkillArray(a.teachSkills).length * 2);
