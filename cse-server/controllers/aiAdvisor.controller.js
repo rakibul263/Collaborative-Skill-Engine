@@ -1,5 +1,6 @@
 const { buildMemoryContext, saveAdvisorTurn, fetchAdvisorSessions } = require("../services/memory.service");
 const { findMentorSuggestions } = require("../services/mentorMatcher.service");
+const { findUserByEmail } = require("../utils/userLookup");
 const {
   generateAdvisorResponse,
   streamAdvisorResponse,
@@ -50,24 +51,21 @@ const createAiAdvisorController = (deps) => {
   };
 
   const getUserOr404 = async (authUser, res) => {
-    const user = await usersCollection.findOne(
-      { email: authUser.email },
-      {
-        projection: {
-          uid: 1,
-          email: 1,
-          fullName: 1,
-          teachSkills: 1,
-          learnSkills: 1,
-          teachLevel: 1,
-          learnLevel: 1,
-          education: 1,
-          headline: 1,
-          bio: 1,
-          connections: 1,
-        },
-      }
-    );
+    const user = await findUserByEmail(usersCollection, authUser.email, {
+      projection: {
+        uid: 1,
+        email: 1,
+        fullName: 1,
+        teachSkills: 1,
+        learnSkills: 1,
+        teachLevel: 1,
+        learnLevel: 1,
+        education: 1,
+        headline: 1,
+        bio: 1,
+        connections: 1,
+      },
+    });
     if (!user) {
       res.status(404).json({ message: "User not found. Complete profile registration first." });
       return null;
@@ -320,6 +318,31 @@ const createAiAdvisorController = (deps) => {
 
       if (isAborted || res.writableEnded) return;
 
+      // Refine mentor suggestions using AI's detected skill gaps & recommended skills when available
+      const aiDetectedSkills = [
+        ...(Array.isArray(responsePayload.recommendedSkills) ? responsePayload.recommendedSkills : []),
+        ...(Array.isArray(responsePayload.skillGapAnalysis)
+          ? responsePayload.skillGapAnalysis.map((g) => g?.skill).filter(Boolean)
+          : []),
+      ].slice(0, 6);
+
+      if (aiDetectedSkills.length > 0) {
+        try {
+          const refinedMentors = await findMentorSuggestions({
+            usersCollection,
+            currentUser: userProfile,
+            goal: goal || responsePayload.careerDirection || "",
+            message: `${message.trim()} ${aiDetectedSkills.join(" ")}`.trim(),
+            limit: 5,
+          });
+          if (refinedMentors.length > 0) {
+            responsePayload.mentorSuggestions = refinedMentors;
+          }
+        } catch (mErr) {
+          console.warn("[AI Advisor Stream Mentor Refine]", mErr.message);
+        }
+      }
+
       responsePayload.courseSuggestions = courseSuggestions;
 
       const saved = await saveAdvisorTurn(aiAdvisorSessionsCollection, {
@@ -448,20 +471,34 @@ const createAiAdvisorController = (deps) => {
 
       const history = await fetchAdvisorSessions(
         aiAdvisorSessionsCollection,
-        email,
+        userProfile.email || email,
         30,
       );
 
+      const lastTurn = history.at(-1);
+      const recommendedMentors = await findMentorSuggestions({
+        usersCollection,
+        currentUser: userProfile,
+        goal: lastTurn?.goal || "",
+        message: lastTurn?.userMessage || "",
+        limit: 5,
+      }).catch(() => []);
+
       return res.json({
+        recommendedMentors,
         history: history.map((h) => {
           const recovered = extractInsightsFromRaw(h.reply || "");
           const mergedInsights =
             Object.keys(recovered).length > 0
               ? { ...h, ...recovered }
               : h;
+          const existingMentors = Array.isArray(mergedInsights.mentorSuggestions)
+            ? mergedInsights.mentorSuggestions
+            : [];
           return {
             ...mergedInsights,
             _id: h._id?.toString?.() || h._id,
+            mentorSuggestions: existingMentors.length > 0 ? existingMentors : recommendedMentors,
             reply: sanitizeAdvisorReply(h.reply || "", mergedInsights),
           };
         }),

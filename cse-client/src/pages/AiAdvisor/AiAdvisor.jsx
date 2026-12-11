@@ -28,7 +28,7 @@ import { FullScreenLoader } from "@/components/shared/loading/LoadingSpinner";
 import {
   postAdvisorMessage,
   streamAdvisorMessage,
-  fetchAdvisorHistory,
+  fetchAdvisorOverview,
   clearAdvisorHistory,
 } from "@/lib/advisorApi";
 import AdvisorChat from "./components/AdvisorChat";
@@ -55,9 +55,13 @@ const AiAdvisor = () => {
   const cachedProfile = user?.email
     ? getCachedData(`/users?email=${encodeURIComponent(user.email)}`) || user?.dbUser || null
     : null;
-  const cachedHistory = getCachedData("/ai-advisor/history")?.history || null;
+  const cachedHistoryPayload = getCachedData("/ai-advisor/history");
+  const cachedHistory = cachedHistoryPayload?.history || null;
+  const cachedRecommendedMentors = cachedHistoryPayload?.recommendedMentors || [];
 
   const [profile, setProfile] = useState(() => cachedProfile);
+  const [recommendedMentors, setRecommendedMentors] = useState(() => cachedRecommendedMentors);
+  const [insightsPreferredTab, setInsightsPreferredTab] = useState(null);
   const [history, setHistory] = useState(() =>
     Array.isArray(cachedHistory)
       ? cachedHistory.map((s) => ({
@@ -125,7 +129,10 @@ const AiAdvisor = () => {
     if (!user) return;
     if (!getCachedData("/ai-advisor/history")) setLoadingHistory(true);
     try {
-      const sessions = await fetchAdvisorHistory();
+      const { history: sessions, recommendedMentors: liveMentors } = await fetchAdvisorOverview();
+      if (Array.isArray(liveMentors) && liveMentors.length > 0) {
+        setRecommendedMentors(liveMentors);
+      }
       setHistory(
         sessions.map((s) => ({
           _id: s._id,
@@ -150,7 +157,10 @@ const AiAdvisor = () => {
           suggestedProjects: lastFull.suggestedProjects,
           recommendedSkills: lastFull.recommendedSkills,
           prioritySteps: lastFull.prioritySteps,
-          mentorSuggestions: lastFull.mentorSuggestions,
+          mentorSuggestions:
+            lastFull.mentorSuggestions?.length > 0
+              ? lastFull.mentorSuggestions
+              : liveMentors || [],
           courseSuggestions: lastFull.courseSuggestions || [],
         });
       }
@@ -173,6 +183,10 @@ const AiAdvisor = () => {
 
     if (workspaceMode !== "chat") setWorkspaceMode("chat");
     setMobileChatView("chat");
+    setInsightsOpen(true);
+    if (/(mentor|mentors|মেন্টর|স্যার|টিউটর)/i.test(trimmed)) {
+      setInsightsPreferredTab({ id: "mentors", ts: Date.now() });
+    }
 
     setLoading(true);
     setError("");
@@ -207,6 +221,9 @@ const AiAdvisor = () => {
         },
         (finalPayload) => {
           setLatestResponse(finalPayload);
+          if (Array.isArray(finalPayload.mentorSuggestions) && finalPayload.mentorSuggestions.length > 0) {
+            setRecommendedMentors(finalPayload.mentorSuggestions);
+          }
           setHistory((prev) =>
             prev.map((turn) =>
               turn._id === optimistic._id
@@ -581,6 +598,8 @@ const AiAdvisor = () => {
                 <AdvisorInsights
                   data={latestResponse}
                   profile={profile}
+                  fallbackMentors={recommendedMentors}
+                  preferredTab={insightsPreferredTab}
                   onAction={(p) => sendMessage(p)}
                   onDownloadReport={() => setReportModalOpen(true)}
                 />
@@ -593,7 +612,7 @@ const AiAdvisor = () => {
             {insightsOpen && (
               <motion.aside
                 initial={{ width: 0, opacity: 0 }}
-                animate={{ width: 340, opacity: 1 }}
+                animate={{ width: 375, opacity: 1 }}
                 exit={{ width: 0, opacity: 0 }}
                 transition={{ duration: 0.2 }}
                 className="hidden lg:flex flex-col h-full border-l border-slate-800/80 bg-[#090d18]/95 overflow-hidden shrink-0 z-10"
@@ -601,6 +620,8 @@ const AiAdvisor = () => {
                 <AdvisorInsights
                   data={latestResponse}
                   profile={profile}
+                  fallbackMentors={recommendedMentors}
+                  preferredTab={insightsPreferredTab}
                   onAction={(p) => sendMessage(p)}
                   onDownloadReport={() => setReportModalOpen(true)}
                 />

@@ -105,6 +105,7 @@ const STARTER_CARDS = [
 ];
 
 const QUICK_CHIPS = [
+  "Suggest suitable mentors for my skills",
   "What should I learn next?",
   "Audit my skill gaps",
   "Step-by-step career plan",

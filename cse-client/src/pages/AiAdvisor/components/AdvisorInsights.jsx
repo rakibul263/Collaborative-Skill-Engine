@@ -1,5 +1,5 @@
 /* eslint-disable no-unused-vars */
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Target,
@@ -48,20 +48,25 @@ const priorityColor = (p) => {
   return map[p?.toLowerCase()] || "bg-slate-800 text-slate-400 border-slate-700";
 };
 
-const TabButton = ({ tab, isActive, onClick }) => {
+const TabButton = ({ tab, isActive, badgeCount, onClick }) => {
   const Icon = tab.icon;
   return (
     <button
       type="button"
       onClick={onClick}
-      className={`flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition-all border ${
+      className={`flex shrink-0 items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[11px] font-bold transition-all border ${
         isActive
           ? `${tab.bg} ${tab.color} shadow-sm`
           : "bg-slate-950/70 border-slate-800/80 text-slate-400 hover:text-white hover:border-slate-700"
       }`}
     >
-      <Icon size={13} />
+      <Icon size={12} />
       <span>{tab.label}</span>
+      {typeof badgeCount === "number" && badgeCount > 0 && (
+        <span className="px-1.5 py-0.2 rounded-full bg-rose-500/20 text-rose-300 text-[9px] font-mono">
+          {badgeCount}
+        </span>
+      )}
     </button>
   );
 };
@@ -300,19 +305,38 @@ const EmptyState = ({ icon: Icon, title, description }) => (
   </div>
 );
 
-const AdvisorInsights = ({ data, profile, onAction, onDownloadReport }) => {
+const AdvisorInsights = ({
+  data,
+  profile,
+  fallbackMentors = [],
+  preferredTab = null,
+  onAction,
+  onDownloadReport,
+}) => {
   const [tab, setTab] = useState("direction");
   const [savingRoadmap, setSavingRoadmap] = useState(false);
   const [roadmapSaved, setRoadmapSaved] = useState(false);
 
+  useEffect(() => {
+    if (preferredTab?.id) {
+      setTab(preferredTab.id);
+    }
+  }, [preferredTab?.id, preferredTab?.ts]);
+
   const computedData = data || generateCareerIntelligence(profile, null);
   const activeData = computedData;
+  const mentorList =
+    (activeData?.mentorSuggestions || []).length > 0
+      ? activeData.mentorSuggestions
+      : Array.isArray(fallbackMentors)
+      ? fallbackMentors
+      : [];
   const hasDirection = activeData?.careerDirection || activeData?.summary;
   const hasGaps = (activeData?.skillGapAnalysis || activeData?.missingGaps || []).length > 0;
   const hasRoadmap = (activeData?.learningRoadmap || activeData?.roadmap || []).length > 0;
   const hasCourses = (activeData?.courseSuggestions || []).length > 0;
   const hasProjects = (activeData?.suggestedProjects || activeData?.portfolioSuggestions || []).length > 0;
-  const hasMentors = (activeData?.mentorSuggestions || []).length > 0;
+  const hasMentors = mentorList.length > 0;
 
   const handleSaveRoadmap = async () => {
     if (savingRoadmap || roadmapSaved) return;
@@ -358,12 +382,13 @@ const AdvisorInsights = ({ data, profile, onAction, onDownloadReport }) => {
           </span>
         </div>
 
-        <div className="flex gap-1 overflow-x-auto pb-0.5 scrollbar-none">
+        <div className="flex flex-wrap gap-1.5 pb-0.5">
           {TABS.map((t) => (
             <TabButton
               key={t.id}
               tab={t}
               isActive={tab === t.id}
+              badgeCount={t.id === "mentors" ? mentorList.length : undefined}
               onClick={() => setTab(t.id)}
             />
           ))}
@@ -422,6 +447,30 @@ const AdvisorInsights = ({ data, profile, onAction, onDownloadReport }) => {
                             </div>
                           </div>
                         ))}
+                      </div>
+                    )}
+
+                    {/* Top Suitable Mentors Preview right inside default view */}
+                    {hasMentors && (
+                      <div className="space-y-2 pt-2 border-t border-slate-800/70">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-rose-300 flex items-center gap-1.5">
+                            <Users size={12} className="text-rose-400" />
+                            <span>Suitable Mentors For You</span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setTab("mentors")}
+                            className="text-[10px] font-bold text-rose-400 hover:text-rose-300 transition cursor-pointer"
+                          >
+                            View all ({mentorList.length}) →
+                          </button>
+                        </div>
+                        <div className="space-y-2">
+                          {mentorList.slice(0, 3).map((m, i) => (
+                            <MentorCard key={m._id || m.email || i} mentor={m} />
+                          ))}
+                        </div>
                       </div>
                     )}
                   </>
@@ -566,9 +615,28 @@ const AdvisorInsights = ({ data, profile, onAction, onDownloadReport }) => {
                 {!hasMentors ? (
                   <EmptyState icon={Users} title="No peer mentors matched yet" description="Ask the AI advisor about a skill you want to learn to see verified peer mentors." />
                 ) : (
-                  activeData.mentorSuggestions.map((m, i) => (
-                    <MentorCard key={i} mentor={m} />
-                  ))
+                  <div className="space-y-2.5">
+                    <div className="p-3 rounded-2xl bg-rose-950/25 border border-rose-500/25 flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Users size={15} className="text-rose-400 shrink-0" />
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-white">AI-Recommended Mentors</p>
+                          <p className="text-[10px] text-slate-400 font-medium truncate">
+                            Matched on your skill gaps & learning goal
+                          </p>
+                        </div>
+                      </div>
+                      <NavLink
+                        to="/find-mentors"
+                        className="text-[10px] font-bold text-rose-300 hover:text-rose-200 shrink-0"
+                      >
+                        Browse All ↗
+                      </NavLink>
+                    </div>
+                    {mentorList.map((m, i) => (
+                      <MentorCard key={m._id || m.email || i} mentor={m} />
+                    ))}
+                  </div>
                 )}
               </>
             )}

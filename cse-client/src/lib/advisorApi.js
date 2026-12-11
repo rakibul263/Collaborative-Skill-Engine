@@ -50,6 +50,23 @@ export const fetchAdvisorHistory = async () => {
   }
 };
 
+export const fetchAdvisorOverview = async () => {
+  try {
+    const res = await apiClient.get("/ai-advisor/history", {
+      timeout: 30000,
+    });
+    return {
+      history: res.data?.history || [],
+      recommendedMentors: res.data?.recommendedMentors || [],
+    };
+  } catch (err) {
+    if (err.response?.status === 401 || err.response?.status === 503) {
+      throw new Error(parseAdvisorError(err));
+    }
+    return { history: [], recommendedMentors: [] };
+  }
+};
+
 export const clearAdvisorHistory = async () => {
   try {
     const res = await apiClient.delete("/ai-advisor/history");
