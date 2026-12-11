@@ -199,14 +199,9 @@ const MentorCard = ({ mentor }) => {
         </AvatarFallback>
       </Avatar>
       <div className="min-w-0 flex-1 space-y-1">
-        <div className="flex items-center justify-between">
-          <p className="truncate text-xs font-bold text-white group-hover:text-rose-400 transition-colors">
-            {mentor.fullName}
-          </p>
-          <span className="text-[10px] font-mono font-bold text-rose-400">
-            {mentor.matchPercentage || 90}% Fit
-          </span>
-        </div>
+        <p className="truncate text-xs font-bold text-white group-hover:text-rose-400 transition-colors">
+          {mentor.fullName}
+        </p>
         <p className="text-[10px] text-slate-400 font-medium truncate">
           {mentor.reason || "Matched on complementary skill interests"}
         </p>
